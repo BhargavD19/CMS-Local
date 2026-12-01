@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import "./AdminSubscription.css";
+import "../../../Landing/LandingPage.css";
+import SubscriptionPlans from "../../../Landing/SubscriptionPlans";
 import { CheckCircle2, RefreshCw } from "lucide-react";
 import Header from "../../../components/superadmin/Header";
 import DataTable from "../../../components/superadmin/DataTable";
@@ -10,7 +13,7 @@ import {
   createUpgradeCheckout,
   activateSubscriptionRenewal,
   createRenewalCheckout,
-  fetchClinicSubscription,
+  fetchMySubscription,
   fetchRenewalHistory,
   fetchSubscriptionPaymentMethods,
   fetchSubscriptionPaymentStatus,
@@ -114,7 +117,7 @@ export default function AdminSubscription() {
   useEffect(() => {
     let active = true;
     setLoading(true); setError("");
-    fetchClinicSubscription().then((value) => {
+    fetchMySubscription().then((value) => {
       if (!active) return;
       setSubscription(value);
       if (refresh) toast.success("Subscription refreshed.");
@@ -127,8 +130,8 @@ export default function AdminSubscription() {
     return () => { active = false; };
   }, [refresh, toast]);
   useEffect(() => {
-    loadRenewals();
-  }, []);
+    if (subscription) loadRenewals();
+  }, [subscription]);
   useEffect(() => {
     if (pendingPurchase) return;
     const eligible = plans.filter(plan => !subscription || (purchaseType === "renewal" ? String(plan.id) === String(subscription.subscriptionPlanId) : String(plan.id) !== String(subscription.subscriptionPlanId)));
@@ -251,11 +254,12 @@ export default function AdminSubscription() {
   ] : [];
   return <div className="admin-subscription-page">
     <Header title="Subscription Details" action={<button type="button" className="sa-btn" title="Refresh subscription" aria-label="Refresh subscription" disabled={loading} onClick={() => setRefresh((value) => value + 1)}><RefreshCw size={16} /></button>} />
-    {error && <div className="sa-state sa-state--error" role="alert">{error}</div>}
+    {error && <div className="sa-state sa-state--error" role="alert">{error} <Link to="/plans">View available plans</Link></div>}
     {loading ? <div className="sa-state">Loading...</div> : subscription ? <section className="sa-form-card">
       <h3>Plan Summary</h3>
       <div className="sa-form-grid">{details.map(([label, value], index) => <div className="sa-form-field" key={label}><label htmlFor={"subscription-detail-" + index}>{label}</label><input id={"subscription-detail-" + index} readOnly value={value == null || value === "" ? "-" : value} /></div>)}</div>
-    </section> : !error && <div className="sa-state">No subscription assigned.</div>}
+    </section> : !error && <section aria-label="Purchase your first subscription"><p>Choose a plan for your clinic. Your signed-in Admin account details will be used automatically at checkout.</p><SubscriptionPlans /></section>}
+    {subscription && <>
     <section className="sa-form-card" style={{ marginTop: 16 }}>
       <h3>Renew or upgrade subscription</h3>
       <div className="sa-form-field"><label htmlFor="purchase-type">Purchase type</label><select id="purchase-type" value={purchaseType} disabled={Boolean(renewalAction) || Boolean(pendingPurchase)} onChange={event => setPurchaseType(event.target.value)}><option value="renewal">Renew current plan</option><option value="upgrade">Upgrade to another plan</option></select></div>
@@ -315,5 +319,6 @@ export default function AdminSubscription() {
         ) },
       ]} rows={[...upgradePurchases, ...renewals]} loading={renewalLoading} emptyMessage="No renewal history found." />
     </section>
+    </>}
   </div>;
 }

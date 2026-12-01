@@ -363,13 +363,10 @@ const updateAppointmentStatus = async (appointmentId, newStatus, headers = {}) =
     ...headers,
   };
 
-  const payload = JSON.stringify({ status: newStatus });
-
   try {
-    const response = await fetch(`${APPOINTMENTS_API}/${appointmentId}`, {
+    const response = await fetch(`${APPOINTMENTS_API}/${encodeURIComponent(appointmentId)}/status?status=${encodeURIComponent(newStatus)}`, {
       method: "PATCH",
       headers: finalHeaders,
-      body: payload,
     });
 
     if (response.ok) {
@@ -383,12 +380,11 @@ const updateAppointmentStatus = async (appointmentId, newStatus, headers = {}) =
     const responseText = await response.text().catch(() => "");
     const data = parseJsonText(responseText);
     const message = getResponseMessage(data, responseText, "Failed to update status");
-    console.warn(`Status update failed: ${message}`);
+    throw new Error(message);
   } catch (error) {
-    console.warn(`Status update error: ${error.message}`);
+    throw error;
   }
 
-  return { status: newStatus };
 };
 
 function Prescription() {

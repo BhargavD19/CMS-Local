@@ -8,6 +8,9 @@ import {
 } from "lucide-react";
 import { useToast } from "../../components/ToastProvider";
 import PatientDashboard from "./PatientDashboard";
+import { createPatientAppointmentPaymentOrder, fetchPatientAppointmentPaymentStatus } from '../../utils/paymentApi';
+import { runVerifiedCheckout } from '../../utils/paymentApi';
+import { unwrapPaymentData } from '../../utils/paymentApi';
 import { apiUrl, assetUrl, patientApiUrl, PATIENT_API, BILLING_API_PATHS } from "../../config/api";
 import { validateMobile, validateName, validateStrongPassword } from "../../utils/validation";
 import { formatIndianCurrency, formatTitleCase } from "../../utils/format";
@@ -1390,6 +1393,58 @@ function PatientPageShell({ title, subtitle, action, children }) {
   );
 }
 
+
+function PatientAppointmentPayment({ appointmentId, onRefresh }) {
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState(null);
+  const [error, setError] = useState('');
+  const lock = useRef(false);
+  useEffect(() => {
+    let active = true;
+    setStatus(null); setError('');
+    if (appointmentId) fetchPatientAppointmentPaymentStatus(appointmentId).then(value => { if (active) setStatus(unwrapPaymentData(value)); }).catch(failure => { if (active) setError(failure.message); });
+    return () => { active = false; };
+  }, [appointmentId]);
+  const refresh = async () => {
+    const value = unwrapPaymentData(await fetchPatientAppointmentPaymentStatus(appointmentId));
+    if (value?.success === false || value?.isSuccess === false) throw new Error(value.message || 'Payment status could not be confirmed.');
+    setStatus(value); return value;
+  };
+  const run = async pay => {
+    if (lock.current || !appointmentId) return;
+    lock.current = true; setBusy(true); setError('');
+    try {
+      const current = await refresh();
+      if (patientPaymentIsPaid(current)) { sessionStorage.removeItem('patient-payment-attempt-' + appointmentId); if (onRefresh) await onRefresh(); return; }
+      if (pay && !patientPaymentIsPaid(current)) {
+        const storageKey = 'patient-payment-attempt-' + appointmentId;
+        let key = sessionStorage.getItem(storageKey);
+        if (!key) { key = crypto.randomUUID(); sessionStorage.setItem(storageKey, key); }
+        const order = await createPatientAppointmentPaymentOrder(appointmentId, key);
+        await runVerifiedCheckout({ response: order, verify: refresh });
+        const verified = await refresh();
+        if (patientPaymentIsPaid(verified)) { sessionStorage.removeItem(storageKey); if (onRefresh) await onRefresh(); }
+        else setError('Payment confirmation or invoice allocation is pending. Refresh status before trying again.');
+      }
+    } catch (failure) { setError(failure.message || 'Unable to complete payment.'); }
+    finally { lock.current = false; setBusy(false); }
+  };
+  const paid = patientPaymentIsPaid(status);
+  return <section className="patient-cashfree-card" aria-label="Appointment payment">
+    <div><span className="patient-cashfree-eyebrow">SECURE APPOINTMENT PAYMENT</span><h3>{paid ? 'Payment confirmed' : 'Consultation payment'}</h3><p>Pay through Cashfree and track invoice allocation.</p></div>
+    {status && <div className="patient-cashfree-status"><strong>{status.paymentStatus || status.status || 'Pending confirmation'}</strong><span>{status.mode || status.paymentMode || 'Merchant environment'}</span>{status.outstandingAmount != null && <span>Amount due: {formatIndianCurrency(status.outstandingAmount)}</span>}<span>{status.allocationStatus || (status.isAllocated === true ? 'Allocated to invoice' : '')}</span></div>}
+    <div className="pd-appointment-actions"><button className="pd-action-btn pd-action-btn--primary" type="button" disabled={busy || paid || !appointmentId} onClick={() => run(true)}>{busy ? 'Checking payment...' : paid ? 'Paid' : 'Pay with Cashfree'}</button><button className="pd-action-btn pd-action-btn--secondary" type="button" disabled={busy || !appointmentId} onClick={() => run(false)}>Refresh payment status</button></div>
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
+const patientPaymentIsPaid = value => {
+  const data = value?.payment ?? value;
+  const state = String(data?.paymentStatus ?? data?.status ?? '').toLowerCase();
+  const allocation = String(value?.allocationStatus ?? data?.allocationStatus ?? '').toLowerCase();
+  if (value?.isAllocated === false || ['pending', 'failed', 'unallocated'].includes(allocation)) return false;
+  return data?.isPaid === true || ['paid', 'success', 'succeeded', 'completed'].includes(state);
+};
+
 function PatientAppointmentsPage({ visits = [], onRefresh }) {
   const toast = useToast();
   const navigate = useNavigate();
@@ -1658,6 +1713,7 @@ function PatientAppointmentsPage({ visits = [], onRefresh }) {
               </div>
             </div>
 
+            <PatientAppointmentPayment key={String(readFirst(selectedAppointment, ['appointmentId', 'AppointmentId', 'id', 'Id']))} appointmentId={readFirst(selectedAppointment, ['appointmentId', 'AppointmentId', 'id', 'Id'])} onRefresh={onRefresh} />
             {getAppointmentStatus(selectedAppointment) !== "Cancelled" &&
               getAppointmentStatus(selectedAppointment) !== "Completed" && (
                 <div className="pd-appointment-actions">
@@ -1887,8 +1943,8 @@ function PatientBookingWizardPage({ patient = null, visits = [], onRefresh }) {
   const [reasonForVisit, setReasonForVisit] = useState("");
   const [bookingState, setBookingState] = useState("idle");
   const [bookingError, setBookingError] = usePatientToastState();
-  const [paymentMode, setPaymentMode] = useState("Cash");
-  const [paymentDetails, setPaymentDetails] = useState(null);
+  const [paymentMode, setPaymentMode] = useState("Cashfree");
+  const [createdPaymentAppointment, setCreatedPaymentAppointment] = useState(null);
   const [loading, setLoading] = useState(true);
   const bookingRequestRef = useRef(false);
 
@@ -2369,232 +2425,9 @@ function PatientBookingWizardPage({ patient = null, visits = [], onRefresh }) {
       0
   ) || 0;
 
-  const handlePrintBill = (print = true) => {
-    const bill = paymentDetails?.bill;
-    if (!bill) return;
-
-    const escapeHtml = (value) => String(value ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#039;");
-    const amountToWords = (value) => {
-      const ones = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
-      const teens = ["Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
-      const tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
-      const convertHundred = (num) => {
-        let result = "";
-        if (num >= 100) {
-          result += `${ones[Math.floor(num / 100)]} Hundred`;
-          num %= 100;
-          if (num) result += " ";
-        }
-        if (num >= 20) {
-          result += tens[Math.floor(num / 10)];
-          if (num % 10) result += ` ${ones[num % 10]}`;
-        } else if (num >= 10) {
-          result += teens[num - 10];
-        } else if (num > 0) {
-          result += ones[num];
-        }
-        return result;
-      };
-      let integer = Math.floor(Math.abs(value));
-      if (!integer) return "INR ZERO ONLY";
-      const segments = [
-        { value: 10000000, label: "Crore" },
-        { value: 100000, label: "Lakh" },
-        { value: 1000, label: "Thousand" },
-        { value: 100, label: "Hundred" },
-      ];
-      let words = "";
-      for (const segment of segments) {
-        const part = Math.floor(integer / segment.value);
-        if (part) {
-          words += `${convertHundred(part)} ${segment.label} `;
-          integer %= segment.value;
-        }
-      }
-      if (integer) {
-        words += `${convertHundred(integer)} `;
-      }
-      return `INR ${words.trim().toUpperCase()} ONLY`;
-    };
-    const invoiceNumber = readFirst(bill, ["invoiceNumber", "billNumber", "referenceNumber", "id"]) || `BILL-${paymentDetails.appointmentId}`;
-    const patientName = readFirst(bill, ["patientName", "patient.name"]) || patient?.name || "Patient";
-    const doctorName = readFirst(bill, ["doctorName", "doctor.name"]) || selectedDoctor?.name || "Doctor";
-    const amount = Number(readFirst(bill, ["totalAmount", "grandTotal", "amount", "paidAmount"]) || paymentDetails.amount || 0);
-    const clinicName = readFirst(bill, ["clinicName", "branchName", "clinic.name", "branch.name"]) || selectedBranch?.name || "CMS Health Care";
-    const clinicId = readFirst(bill, ["clinicId", "hospitalId", "clinic.id", "hospital.id"]) || selectedBranch?.clinicId || selectedBranch?.hospitalId || "";
-    const branding = getClinicInvoiceBranding({ clinicId, clinicName });
-    const watermarkUrl = branding.watermarkUrl;
-    const logoUrl = branding.logoUrl;
-    const headerTitle = branding.headerTitle || clinicName;
-    const headerSubtitle = branding.headerSubtitle;
-    const footerNote = branding.footerNote;
-    const accentColor = branding.accentColor || "#0f4d3a";
-    const patientPhone = readFirst(patient || {}, ["phone", "phoneNumber", "mobile"]) || "-";
-    const patientCode = readFirst(patient || {}, ["patientCode", "code", "id"]) || "-";
-    const appointmentToken = readFirst(bill, ["tokenNumber", "appointment.tokenNumber"]) || createNextPatientToken(visits);
-    const billDate = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric" }).format(new Date());
-    const printWindow = window.open("", "_blank", "width=800,height=900");
-    if (!printWindow) return;
-
-    printWindow.document.write(`<!doctype html>
-<html>
-<head>
-  <title>Consultation Bill ${escapeHtml(invoiceNumber)}</title>
-  <style>
-    *{box-sizing:border-box}
-    body{margin:0;background:#eef1f5;color:#1f2937;font-family:Arial,sans-serif;font-size:11px}
-    .invoice{width:780px;max-width:100%;margin:14px auto;background:#fff;border:1px solid #cbd5db;padding:16px;position:relative;overflow:hidden}
-    .invoice>*:not(.watermark){position:relative;z-index:1}
-    .watermark{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:0}
-    .watermark img{width:410px;height:410px;object-fit:contain;opacity:.18;filter:saturate(1.35) contrast(1.08)}
-    .header{display:grid;grid-template-columns:1.6fr 1fr;gap:16px;align-items:start;border-bottom:1px solid #cbd5db;padding-bottom:16px}
-    .clinic-title{display:flex;align-items:center;gap:12px;margin-bottom:6px}
-    .clinic-title img{width:54px;height:54px;object-fit:contain;border-radius:12px}
-    .header-left h1{margin:0 0 6px;font-size:20px;letter-spacing:1px;color:${escapeHtml(accentColor)}}
-    .header-left p{margin:4px 0;font-size:12px;color:#334155}
-    .header-left .clinic-address{margin-top:8px;font-size:12px;color:${escapeHtml(accentColor)};font-weight:700}
-    .header-right{border:1px solid #cbd5db;padding:14px;background:#f8fafb}
-    .header-right div{display:flex;justify-content:space-between;padding:6px 0;font-size:12px}
-    .header-right div:not(:last-child){border-bottom:1px solid #e2e8f0}
-    .header-right b{color:#334155}
-    .header-right span{font-weight:700;color:#102331}
-    .header-right .status span{color:#047857}
-    .title{margin:18px 0 12px;text-align:center;font-size:16px;letter-spacing:1px;font-weight:700;color:${escapeHtml(accentColor)}}
-    .info-row{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
-    .info-box{border:1px solid #cbd5db;border-radius:10px;background:#f8fafb;padding:14px}
-    .info-item{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #e2e8f0;font-size:12px}
-    .info-item:last-child{border-bottom:0}
-    .info-label{color:#334155}
-    .info-value{font-weight:700}
-    .service{width:100%;border-collapse:collapse;border:1px solid #cbd5db}
-    .service th,.service td{border:1px solid #cbd5db;padding:10px;text-align:left;font-size:12px}
-    .service th{background:#f8fafb;font-size:11px}
-    .service .num{text-align:right}
-    .summary-section{display:grid;grid-template-columns:1.1fr .9fr;gap:14px;margin-top:18px}
-    .amount-words{border:1px solid #cbd5db;border-radius:10px;background:#f8fafb;padding:14px;font-size:12px;line-height:1.6}
-    .amount-words b{font-weight:700}
-    .total-box{border:1px solid #cbd5db;border-radius:10px;padding:14px;background:#fff}
-    .total-row{display:flex;justify-content:space-between;padding:8px 0;font-size:12px;border-bottom:1px solid #e2e8f0}
-    .total-row:last-child{border-bottom:0;font-weight:700;color:${escapeHtml(accentColor)}}
-    .total-row.total span:first-child{color:${escapeHtml(accentColor)}}
-    .bottom{display:grid;grid-template-columns:1.5fr .85fr 1fr;gap:16px;margin-top:18px;align-items:start}
-    .notes{border:1px solid #cbd5db;border-radius:10px;background:#f8fafb;padding:14px;font-size:11px;line-height:1.6}
-    .token-group{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-    .token-box{border:1px solid #cbd5db;border-radius:50%;padding:18px;text-align:center;background:#fff}
-    .token-box span{display:block;color:#334155;font-size:11px;margin-bottom:8px}
-    .token-box strong{display:block;font-size:24px;color:${escapeHtml(accentColor)}}
-    .signature{border:1px solid #cbd5db;border-radius:10px;padding:14px;text-align:center;background:#fff}
-    .signature .line{height:1px;background:#334155;margin:0 auto 10px;width:70px}
-    .signature span{display:block;font-size:12px;font-weight:700}
-    .signature em{display:block;font-size:11px;color:#334155;margin-top:4px}
-    .footer{margin-top:16px;text-align:center;font-size:11px;color:#334155}
-    .footer strong{display:block;margin-top:6px;color:${escapeHtml(accentColor)}}
-    @media print{body{background:#fff}.invoice{margin:0;border-color:#333}}@page{size:A4;margin:10mm}
-  </style>
-</head>
-<body>
-<main class="invoice">
-  <div class="watermark"><img src="${escapeHtml(watermarkUrl)}" alt="" /></div>
-  <div class="header">
-    <div class="header-left">
-      <div class="clinic-title">
-        <img src="${escapeHtml(logoUrl)}" alt="Clinic logo" />
-        <h1>${escapeHtml(headerTitle).toUpperCase()}</h1>
-      </div>
-      <p>${escapeHtml(headerSubtitle)}</p>
-      <p class="clinic-address">Hyderabad, Telangana, India - 500063</p>
-      <p>${escapeHtml(patientPhone)}</p>
-    </div>
-    <div class="header-right">
-      <div><b>Bill No</b><span>${escapeHtml(invoiceNumber)}</span></div>
-      <div><b>Bill Date</b><span>${escapeHtml(billDate)}</span></div>
-      <div><b>Appointment</b><span>${escapeHtml(paymentDetails.appointmentId)}</span></div>
-      <div><b>Payment Mode</b><span>${escapeHtml(paymentDetails.paymentMode)}</span></div>
-    </div>
-  </div>
-  <div class="title">CONSULTATION FEE INVOICE (UPI)</div>
-  <div class="info-row">
-    <div class="info-box">
-      <div class="info-item"><span class="info-label">Patient Name</span><span class="info-value">${escapeHtml(patientName)}</span></div>
-      <div class="info-item"><span class="info-label">Patient ID</span><span class="info-value">${escapeHtml(patientCode)}</span></div>
-      <div class="info-item"><span class="info-label">Mobile No.</span><span class="info-value">${escapeHtml(patientPhone)}</span></div>
-    </div>
-    <div class="info-box">
-      <div class="info-item"><span class="info-label">Doctor</span><span class="info-value">Dr. ${escapeHtml(doctorName)}</span></div>
-      <div class="info-item"><span class="info-label">Appointment</span><span class="info-value">${escapeHtml(paymentDetails.appointmentId)}</span></div>
-      <div class="info-item"><span class="info-label">Token No.</span><span class="info-value">${escapeHtml(appointmentToken)}</span></div>
-    </div>
-  </div>
-  <table class="service">
-    <thead>
-      <tr>
-        <th>S.No.</th>
-        <th>Service / Item</th>
-        <th class="num">Qty</th>
-        <th class="num">Rate (₹)</th>
-        <th class="num">Amount (₹)</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td>1</td>
-        <td>Consultation Charges (Dr. ${escapeHtml(doctorName)})</td>
-        <td class="num">1</td>
-        <td class="num">${escapeHtml(amount.toFixed(2))}</td>
-        <td class="num">${escapeHtml(amount.toFixed(2))}</td>
-      </tr>
-    </tbody>
-  </table>
-  <div class="summary-section">
-    <div class="amount-words"><b>Amount In Words</b><br/>${escapeHtml(amountToWords(amount))}</div>
-    <div class="total-box">
-      <div class="total-row"><span>Gross Amount</span><span class="num">&#8377; ${escapeHtml(amount.toFixed(2))}</span></div>
-      <div class="total-row"><span>Discount</span><span class="num">&#8377; 0.00</span></div>
-      <div class="total-row"><span>Net Amount</span><span class="num">&#8377; ${escapeHtml(amount.toFixed(2))}</span></div>
-      <div class="total-row"><span>Round Off</span><span class="num">&#8377; 0.00</span></div>
-      <div class="total-row total"><span>Total Amount Payable</span><span class="num">&#8377; ${escapeHtml(amount.toFixed(2))}</span></div>
-    </div>
-  </div>
-  <div class="status" style="margin:16px 0;break-inside:avoid"><b>Status</b><span>PAID</span></div>
-  <div class="bottom">
-    <div class="notes">
-      <p>• Consultation charges only. Additional tests or medicines, if any, are billed separately.</p>
-      <p>• Please retain this bill for your records.</p>
-    <p>• ${escapeHtml(footerNote)}</p>
-    </div>
-    <div class="token-group">
-      <div class="token-box"><span>OP. No.</span><strong>${escapeHtml(paymentDetails.appointmentId)}</strong></div>
-      <div class="token-box"><span>Token No.</span><strong>${escapeHtml(appointmentToken)}</strong></div>
-    </div>
-    <div class="signature">
-      <div class="line"></div>
-      <span>Authorised Signature</span>
-      <em>(Dr. ${escapeHtml(doctorName)})</em>
-    </div>
-  </div>
-  <div class="footer">
-    For any queries or support, contact: ${escapeHtml(patientPhone)}
-    <strong>*** COMPUTERISED INVOICE ***</strong>
-    Thank you for your visit. Stay healthy!
-  </div>
-</main>
-${print ? '<script>window.onload=()=>window.print()</script>' : ''}
-</body>
-</html>`);
-    printWindow.document.close();
-  };
-
   const handleConfirmBooking = async () => {
     if (bookingRequestRef.current) return;
-    if (String(paymentMode).trim().toLowerCase() !== "cash") {
-      setBookingError("Online patient appointment payments are not available through the current payment API.");
-      return;
-    }
+    if (createdPaymentAppointment) { setStep(5); return; }
 
     const visitReasonError = validateMedicalVisitReason(reasonForVisit);
     if (visitReasonError) {
@@ -2688,115 +2521,9 @@ ${print ? '<script>window.onload=()=>window.print()</script>' : ''}
         throw new Error("Appointment created, but appointment ID was not returned for payment.");
       }
 
-      const paymentPayload = {
-        appointmentId: readNumericId(appointmentId),
-        patientId: readNumericId(patientId),
-        doctorId: readNumericId(doctorId),
-        branchId: readNumericId(branchId),
-        date: formatAppointmentDateTime(selectedDate),
-        startTime: formatSlotTime(selectedTime),
-        amount: consultationFee,
-        paymentMode,
-      };
-      const paymentResponse = await fetch(apiUrl("payment/create"), {
-        method: "POST",
-        headers,
-        body: JSON.stringify(paymentPayload),
-      });
-      const paymentData = await paymentResponse.json().catch(() => ({}));
-      if (!paymentResponse.ok) {
-        throw new Error(paymentData.message || paymentData.title || "Unable to create consultation payment.");
-      }
-
-      const paymentId = getResponseId(paymentData, ["paymentId", "PaymentId", "id", "Id"]);
-      const transactionId =
-        getResponseId(paymentData, ["transactionId", "TransactionId"]) ||
-        `PAT-${Date.now()}`;
-
-      const successResponse = await fetch(apiUrl("payment/success"), {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          paymentId: readNumericId(paymentId),
-          transactionId,
-        }),
-      });
-      const successData = await successResponse.json().catch(() => ({}));
-      if (!successResponse.ok) {
-        throw new Error(successData.message || successData.title || "Payment could not be confirmed.");
-      }
-
-      const billPayload = {
-        appointmentId: readNumericId(appointmentId),
-        consultationCharge: consultationFee,
-        totalAmount: consultationFee,
-        grandTotal: consultationFee,
-        payableAmount: consultationFee,
-        paymentAmount: consultationFee,
-        paidAmount: consultationFee,
-        paymentMode,
-        paymentStatus: "Paid",
-      };
-      // Patients do not have permission to create bills through the staff-only
-      // Billing endpoint. Payment confirmation creates the bill server-side;
-      // retrieve it through the existing patient bills endpoint when available.
-      const patientBills = await fetchAllPatientPortalBillingRows({ headers }).catch(() => []);
-      const billData = patientBills.find((bill) => String(readFirst(bill, ["appointmentId", "appointment.id", "appointmentNumber"]) || "") === String(appointmentId)) || successData?.bill || successData?.invoice || paymentData?.bill || paymentData?.invoice || {};
-      const generatedBill = {
-        ...(Array.isArray(billData) ? billData[0] : billData),
-        ...billPayload,
-        patientId: readNumericId(patientId),
-        PatientId: readNumericId(patientId),
-        patientCode: patientId,
-        PatientCode: patientId,
-        patientName,
-        PatientName: patientName,
-        patient: {
-          id: readNumericId(patientId),
-          patientId: readNumericId(patientId),
-          patientCode: patientId,
-          name: patientName,
-        },
-        doctorId: readNumericId(doctorId),
-        doctorName: selectedDoctor?.doctorName || selectedDoctor?.name,
-        branchId: readNumericId(branchId),
-        BranchId: readNumericId(branchId),
-        branchName: selectedBranch?.branchName || selectedBranch?.name || "",
-        clinicName: selectedBranch?.clinicName || selectedBranch?.hospitalName || "",
-        appointmentId: readNumericId(appointmentId),
-        AppointmentId: readNumericId(appointmentId),
-        appointmentNumber: appointmentId,
-        invoiceNo: readFirst(billData, ["invoiceNo", "invoiceNumber", "billNumber"]) || `OP-${appointmentId}`,
-        invoiceNumber: readFirst(billData, ["invoiceNumber", "invoiceNo", "billNumber"]) || `OP-${appointmentId}`,
-        billNumber: readFirst(billData, ["billNumber", "invoiceNumber", "invoiceNo"]) || `OP-${appointmentId}`,
-        invoiceType: "op",
-        InvoiceType: "op",
-        billingType: "OP",
-        BillingType: "OP",
-        serviceType: "Patient Portal OP Billing",
-        ServiceType: "Patient Portal OP Billing",
-        source: "patient-portal",
-        billingSource: "patient-portal",
-        bookingSource: "online",
-        paymentSource: "patient-portal",
-        revenue: consultationFee,
-        status: "Paid",
-        createdAt: new Date().toISOString(),
-        billDate: new Date().toISOString(),
-        invoiceDate: new Date().toISOString(),
-      };
-      storePatientPortalOpBill(generatedBill);
-
-      setPaymentDetails({
-        appointmentId,
-        paymentId,
-        transactionId,
-        amount: consultationFee,
-        paymentMode,
-        bill: generatedBill,
-      });
-      toast.success("Payment completed and consultation bill generated" + (transactionId ? ` - ${transactionId}` : "") + ".");
-      setBookingState('success');
+      setCreatedPaymentAppointment(appointmentId);
+      setBookingState('awaiting-payment');
+      toast.success('Appointment booked. Complete or resume your payment below.');
       setStep(5);
       if (onRefresh) await onRefresh();
     } catch (error) {
@@ -3066,16 +2793,12 @@ ${print ? '<script>window.onload=()=>window.print()</script>' : ''}
                 <label>
                   <span>Payment Mode</span>
                   <select value={paymentMode} onChange={(event) => setPaymentMode(event.target.value)}>
-                    <option value="Cash">Cash</option>
+                    <option value="Cashfree">Cashfree: UPI, cards and net banking</option>
                   </select>
                 </label>
               </div>
-              {bookingState === 'success' && (
-                <div className="booking-success-actions">
-                    <button type="button" className="booking-button booking-button--ghost" onClick={() => handlePrintBill(false)}>View Bill</button>
-                    <button type="button" className="booking-button booking-button--secondary" onClick={handlePrintBill}>Print Bill</button>
-                </div>
-              )}
+              {createdPaymentAppointment && <PatientAppointmentPayment appointmentId={createdPaymentAppointment} onRefresh={async () => { setBookingState('success'); if (onRefresh) await onRefresh(); }} />}
+              {bookingState === 'success' && <div className="booking-success-actions"><button type="button" className="booking-button booking-button--ghost" onClick={() => navigate('/patient/bills')}>View confirmed invoice</button></div>}
             </section>
           )}
         </div>
@@ -3219,9 +2942,9 @@ ${print ? '<script>window.onload=()=>window.print()</script>' : ''}
               type="button"
               className="booking-button booking-button--primary"
               onClick={handleConfirmBooking}
-              disabled={bookingState === 'payment' || bookingState === 'success' || !canConfirm}
+              disabled={bookingState === 'payment' || bookingState === 'success' || !!createdPaymentAppointment || !canConfirm}
             >
-              {bookingState === 'payment' ? 'Processing payment...' : bookingState === 'success' ? 'Payment Complete' : 'Pay Now'}
+              {bookingState === 'payment' ? 'Processing payment...' : bookingState === 'success' ? 'Payment Complete' : createdPaymentAppointment ? 'Appointment booked - complete payment above' : 'Book and continue to payment'}
             </button>
           )}
           {step > 1 ? (
@@ -4994,6 +4717,8 @@ function PatientPrescriptionsPage({ prescriptions = [], patient = null, visits =
 
 export function PatientBillsPage({ bills = [], patient = null, visits = [] }) {
   const [apiBills, setApiBills] = useState([]);
+  const paymentLock = useRef(false);
+  const [payingBillId, setPayingBillId] = useState(null);
   const [loadingBills, setLoadingBills] = useState(false);
   const [portalRefreshTick, setPortalRefreshTick] = useState(0);
   const [, setDownloadStatus] = usePatientToastState("success");
@@ -5601,6 +5326,7 @@ export function PatientBillsPage({ bills = [], patient = null, visits = [] }) {
   };
 
   const payInvoice = async (record) => {
+    if (paymentLock.current) return;
     const invoiceId = getInvoiceId(record);
     if (!invoiceId) {
       setDownloadError('Bill id is not available for payment.');
@@ -5608,6 +5334,12 @@ export function PatientBillsPage({ bills = [], patient = null, visits = [] }) {
     }
 
     const amount = dueAmount(record) || totalAmount(record);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setDownloadError('A valid amount due is required for payment.');
+      return;
+    }
+    paymentLock.current = true;
+    setPayingBillId(invoiceId);
     setDownloadStatus('Processing payment...');
     setDownloadError('');
 
@@ -5617,9 +5349,7 @@ export function PatientBillsPage({ bills = [], patient = null, visits = [] }) {
         headers: getApiHeaders(),
         body: JSON.stringify({
           amount,
-          paymentAmount: amount,
-          paymentMode: displayPaymentMode(record) || 'UPI',
-          paymentStatus: 'Paid',
+          paymentMode: readFirst(record, ['paymentMode', 'paymentType', 'mode', 'method']) || 'UPI',
         }),
       });
       const data = await response.json().catch(() => null);
@@ -5627,18 +5357,20 @@ export function PatientBillsPage({ bills = [], patient = null, visits = [] }) {
         throw new Error(data?.message || data?.title || 'Payment could not be completed.');
       }
 
-      const paidDetails = normalizeBillDetailResponse(data);
+      if (data?.success === false || data?.isSuccess === false) {
+        throw new Error(data.message || 'Payment was not accepted.');
+      }
+      // HTTP success does not establish a paid invoice. Read the server state.
+      const confirmation = await fetch(patientApiUrl(PATIENT_API.billDetails, { id: invoiceId }), {
+        headers: getApiHeaders(), cache: 'no-store',
+      });
+      if (!confirmation.ok) throw new Error('Payment was submitted but its status could not be confirmed. Refresh the bill before trying again.');
+      const paidDetails = normalizeBillDetailResponse(await confirmation.json());
+      if (!Object.keys(paidDetails).length) throw new Error('Payment confirmation is pending. Refresh the bill before trying again.');
       const paidBill = {
         ...record,
         ...paidDetails,
-        status: 'Paid',
-        paymentStatus: 'Paid',
-        paidAmount: amount,
-        paymentAmount: amount,
-        dueAmount: 0,
-        balance: 0,
-        outstandingAmount: 0,
-        updatedAt: new Date().toISOString(),
+        paymentStatus: readFirst(paidDetails, ['paymentStatus', 'PaymentStatus', 'status', 'Status']) || paymentStatus(record),
       };
 
       setApiBills((current) => dedupeBillsByInvoice([
@@ -5656,10 +5388,13 @@ export function PatientBillsPage({ bills = [], patient = null, visits = [] }) {
         // Local fallback updates are best-effort only.
       }
 
-      setDownloadStatus('Payment completed successfully.');
+      setDownloadStatus(isBillPaid(paidBill) ? 'Payment confirmed.' : `Payment submitted. Invoice status: ${paymentStatus(paidBill)}.`);
     } catch (error) {
       setDownloadStatus('');
       setDownloadError(error.message || 'Unable to complete payment. Please try again.');
+    } finally {
+      paymentLock.current = false;
+      setPayingBillId(null);
     }
   };
 
@@ -5805,6 +5540,7 @@ export function PatientBillsPage({ bills = [], patient = null, visits = [] }) {
                           type="button"
                           className="pd-prescription-btn pd-prescription-btn--primary"
                           onClick={() => payInvoice(bill)}
+                          disabled={payingBillId !== null}
                         >
                           <CreditCard size={15} />
                           Pay

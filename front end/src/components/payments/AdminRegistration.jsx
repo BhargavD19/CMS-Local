@@ -1,10 +1,12 @@
 import React, { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { registerAdmin, verifyAdminRegistrationOtp, resendAdminRegistrationOtp } from '../../utils/paymentApi';
-import { unwrapPaymentData } from '../../utils/paymentAdministration.mjs';
+import { unwrapPaymentData } from '../../utils/paymentApi';
+import { getSubscriptionReturnPath } from '../../utils/subscriptionFlow';
 import './PaymentAdministration.css';
 
-export default function AdminRegistration({ standalone = false }) {
+export default function AdminRegistration({ standalone = false, returnTo }) {
+  const destination = getSubscriptionReturnPath(returnTo) || '/plans';
   const [stage, setStage] = useState('register');
   const [form, setForm] = useState({ name: '', email: '', mobileNumber: '', password: '', otp: '' });
   const [busy, setBusy] = useState(false);
@@ -30,6 +32,7 @@ export default function AdminRegistration({ standalone = false }) {
       const email = form.email.trim();
       if (stage === 'register') {
         checked(await registerAdmin({ name: form.name.trim(), email, mobileNumber: form.mobileNumber.trim(), password: form.password }));
+        sessionStorage.setItem('cmsAdminRegistration', JSON.stringify({ name: form.name.trim(), email, mobileNumber: form.mobileNumber.trim() }));
         setForm(current => ({ ...current, password: '', otp: '' }));
         setStage('otp');
         setMessage('Enter the registration OTP sent to your email.');
@@ -45,7 +48,7 @@ export default function AdminRegistration({ standalone = false }) {
       <p>Create and verify an Admin account before purchasing a subscription.</p>
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
-      {stage === 'verified' ? <Link to="/login" state={{ email: form.email }}>Sign in as Admin</Link> : <form onSubmit={submit}>
+      {stage === 'verified' ? <Link to="/login" state={{ email: form.email, from: destination }}>Sign in and choose your plan</Link> : <form onSubmit={submit}>
         <fieldset disabled={busy}>
           <div className="payment-api-grid">
             {stage === 'register' && <label>Admin name<input name="name" value={form.name} onChange={change} minLength={2} maxLength={150} autoComplete="name" required /></label>}
@@ -68,6 +71,7 @@ export default function AdminRegistration({ standalone = false }) {
           </div>
         </fieldset>
       </form>}
+      {stage !== 'verified' && <p>Already verified? <Link to="/login" state={{ email: form.email, from: destination }}>Sign in to choose your plan</Link>.</p>}
   </>;
   return <section className="payment-api-panel" aria-label="Admin registration">
     {standalone ? registrationForm : <details><summary>Clinic owner registration</summary>{registrationForm}</details>}

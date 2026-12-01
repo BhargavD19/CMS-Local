@@ -1,4 +1,5 @@
 import { recordAuditLog } from "../pages/SUPERADMIN/superAdminApi";
+import { apiUrl } from "../config/api";
 
 const getSessionValue = (key) =>
   sessionStorage.getItem(key) || localStorage.getItem(key) || "";
@@ -6,6 +7,12 @@ const getSessionValue = (key) =>
 export const clearAllSessions = () => {
   [
     "token",
+    "superAdminToken",
+    "superAdminName",
+    "superAdminEmail",
+    "superAdminRole",
+    "pharmacyToken",
+    "receptionToken",
     "adminToken",
     "doctorToken",
     "receptionistToken",
@@ -14,6 +21,9 @@ export const clearAllSessions = () => {
     "pharmacistToken",
     "adminEmail",
     "adminName",
+    "adminMobileNumber",
+    "cmsAdminRegistration",
+    "cmsSubscriptionReturnPath",
     "doctorEmail",
     "receptionistEmail",
     "nurseEmail",
@@ -85,10 +95,15 @@ export const logoutAndClearSessions = async (roleType = "admin") => {
       timestamp: new Date().toISOString(),
   };
 
-  clearAllSessions();
-  window.setTimeout(() => {
-    recordAuditLog(payload).catch(() => {});
-  }, 0);
+  try {
+    // Start both requests while the current session is still available.
+    await Promise.allSettled([
+      Promise.resolve().then(() => recordAuditLog(payload)),
+      Promise.resolve().then(() => fetch(apiUrl("Auth/logout"), { method: "POST" })),
+    ]);
+  } finally {
+    clearAllSessions();
+  }
 };
 
 const decodeJwtPayload = (token) => {

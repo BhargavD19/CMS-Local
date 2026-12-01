@@ -5,6 +5,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { PaymentStatusBadge, PaidStamp, formatPaidDateTime } from "../../components/PaymentStatus";
 import { ActionsGroup } from "../../components/ActionsGroup";
 import {
+  InvoicePaymentCheckout,
   OpBillingHeader,
   PatientDoctorBanner,
   BookedAppointmentField,
@@ -14,9 +15,9 @@ import {
   ThreeButtonActionBar,
 } from "../../components/OpBillingUi";
 import { parseList, requestJson } from "../receptionApi";
-import { unwrapBillingResponse, billingPaymentStatus } from "../../utils/billingPayment.mjs";
-import { createHospitalPaymentOrder, fetchHospitalPaymentOrder, verifyHospitalPayment } from '../../utils/paymentApi';
-import { readCheckoutOrder, runVerifiedCheckout } from '../../utils/razorpayCheckout.mjs';
+import { unwrapBillingResponse, billingPaymentStatus } from "../../utils/patientBills";
+import { createHospitalPaymentOrder, fetchHospitalPaymentOrder, verifyHospitalPayment, loadInvoicePaymentSettings } from '../../utils/paymentApi';
+import { readCheckoutOrder, runVerifiedCheckout } from '../../utils/paymentApi';
 import { getReceptionistProfile } from "../receptionSession";
 import { getNurseProfile } from "../../Nurse/nurseSession";
 import { canUseModulePermission, useRolePermissionsSync } from "../../utils/rolePermissions";
@@ -46,6 +47,18 @@ const escapeHtml = (value) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
+
+const paymentInstructionsHtml = instructions => {
+  if (!instructions) return '';
+  const rows = [
+    instructions.upiId ? 'UPI: ' + instructions.upiId : '',
+    instructions.netBankingEnabled ? instructions.netBankingInstructions : '',
+    instructions.bankName ? 'Receiving bank: ' + instructions.bankName + ' / ' + (instructions.accountHolderName || '') : '',
+    instructions.accountNumber ? 'Account: ' + instructions.accountNumber + ' / IFSC: ' + (instructions.ifscCode || '') + (instructions.branch ? ' / Branch: ' + instructions.branch : '') : '',
+    instructions.cardInstructions || ''
+  ].filter(Boolean);
+  return '<section style="margin-top:18px;padding:12px;border:1px solid #e5e7eb;border-radius:8px;font-size:12px;line-height:1.8;break-inside:avoid"><strong>Payment instructions</strong>' + rows.map(value => '<div>' + escapeHtml(value) + '</div>').join('') + (instructions.terms ? '<p style="white-space:pre-line">' + escapeHtml(instructions.terms) + '</p>' : '') + '</section>';
+};
 
 const firstValue = (...values) =>
   values.find((value) => value !== undefined && value !== null && value !== "" && value !== 0);
@@ -614,6 +627,7 @@ const printServiceInvoice = ({
   clinicEmail,
   receptionistName,
   autoPrint = true,
+  paymentInstructions = null,
 }) => {
   const invoiceNo = providedInvoiceNo || createInvoiceNo(type === "pharmacy" ? "PH" : "DT");
   const createdDate = createdAt ? new Date(createdAt) : new Date();
@@ -641,7 +655,7 @@ const printServiceInvoice = ({
   const logoUrl = branding.logoUrl;
   const headerTitle = branding.headerTitle || clinicName;
   const headerSubtitle = branding.headerSubtitle || "Clinic Billing";
-  const footerNote = branding.footerNote;
+  const footerNote = paymentInstructions?.footerText || branding.footerNote;
   const brandingClinicAddress = branding.clinicAddress || "";
   const brandingClinicPhone = branding.clinicPhone || clinicPhone || "";
   const brandingClinicEmail = branding.clinicEmail || clinicEmail || "";
@@ -802,6 +816,7 @@ const printServiceInvoice = ({
             </tfoot>
           </table>
           ${isInvoicePaid ? `<div style="display: inline-block; margin: 16px 0; break-inside: avoid; border: 3px double #10b981; border-radius: 6px; padding: 4px 14px; color: #059669; font-size: 20px; font-weight: 900; letter-spacing: 2.5px; transform: rotate(-6deg); background: rgba(16,185,129,0.08); text-transform: uppercase; z-index: 10; pointer-events: none;">PAID</div>` : `<div style="display: inline-block; margin: 16px 0; break-inside: avoid; border: 3px double #f59e0b; border-radius: 6px; padding: 4px 14px; color: #b45309; font-size: 18px; font-weight: 900; letter-spacing: 2px; transform: rotate(-6deg); background: rgba(245,158,11,0.08); text-transform: uppercase; z-index: 10; pointer-events: none;">${escapeHtml(invoicePaymentStatus)}</div>`}
+          ${paymentInstructionsHtml(paymentInstructions)}
           <section class="foot">
             <p>${escapeHtml(footerNote)}<br />Print on: ${escapeHtml(invoiceDate)}</p>
             <div class="sign">Authorized Signature</div>
@@ -913,14 +928,23 @@ const startBillingPayment = async (bill, paymentMode) => {
         }
       }
       if (!attempt.order) {
-        attempt.order = await createHospitalPaymentOrder({ billingId: Number(billId), idempotencyKey: attempt.idempotencyKey });
+        const outstanding = firstValue(bill?.outstandingAmount, bill?.balanceAmount, bill?.dueAmount, bill?.remainingAmount);
+        const total = Number(firstValue(bill?.totalAmount, bill?.grandTotal, bill?.netAmount, bill?.totals?.total));
+        const paid = Number(firstValue(bill?.paidAmount, bill?.amountPaid, 0));
+        const amount = outstanding !== undefined && outstanding !== null && outstanding !== '' ? Number(outstanding) : total - paid;
+        if (!Number.isFinite(amount) || amount <= 0) throw new Error('Refresh the invoice to confirm its outstanding amount before payment.');
+        attempt.order = await createHospitalPaymentOrder({ billingId: Number(billId), amount: Math.round(amount * 100) / 100, idempotencyKey: attempt.idempotencyKey });
       }
       const { localOrderId } = readCheckoutOrder(attempt.order);
       if (!localOrderId) throw new Error('The payment response is missing its local order ID. Check payment status before retrying.');
       attempt.localOrderId = localOrderId;
-      const result = await runVerifiedCheckout({ response: attempt.order, verify: body => verifyHospitalPayment({ localOrderId, ...body }) });
+      await runVerifiedCheckout({ response: attempt.order, verify: body => verifyHospitalPayment({ localOrderId, ...body }) });
+      const verifiedInvoice = await getBillingPaymentStatus(bill);
+      if (billingPaymentStatus(verifiedInvoice).toLowerCase() !== 'paid') {
+        throw new Error('Payment confirmation or invoice allocation is pending. Check payment status before retrying.');
+      }
       hospitalPaymentAttempts.delete(String(billId));
-      return result;
+      return verifiedInvoice;
     })();
     hospitalPaymentsInFlight.set(String(billId), payment);
     try { return await payment; } finally { hospitalPaymentsInFlight.delete(String(billId)); }
@@ -1685,6 +1709,9 @@ function ReceptionBilling() {
   const [messageType, setMessageType] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
   const [invoice, setInvoice] = useState(null);
+  const [paymentCheckoutInvoice, setPaymentCheckoutInvoice] = useState(null);
+  const [invoicePaymentInstructions, setInvoicePaymentInstructions] = useState(null);
+  useEffect(() => { let active = true; loadInvoicePaymentSettings().then(settings => { if (active) setInvoicePaymentInstructions(settings.active); }).catch(() => {}); return () => { active = false; }; }, []);
   const getInitialBillingMode = () => {
     try {
       const qp = new URLSearchParams(location?.search || window.location.search || "");
@@ -2255,6 +2282,12 @@ function ReceptionBilling() {
   };
 
   const applyBillPayment = async (bill, paymentMode) => {
+    if (String(paymentMode || 'Cash').toLowerCase() !== 'cash') {
+      const stored = storeRecentServiceBill(bill);
+      setRecentServiceBills(current => mergeRecentServiceBills(current, stored, [bill]));
+      setPaymentCheckoutInvoice(bill);
+      return bill;
+    }
     try {
       const paymentResponse = await startBillingPayment(bill, paymentMode);
       // Cash is recorded directly; online payments require gateway verification.
@@ -2294,6 +2327,7 @@ function ReceptionBilling() {
     const billId = getBillingPaymentBillId(bill);
     if (!billId) return;
     const mode = bill.paymentMode || bill.PaymentMode || bill.paymentMethod || "Cash";
+    if (String(mode).toLowerCase() !== 'cash') { setPaymentCheckoutInvoice(bill); return; }
     if (!window.confirm(`Confirm you have received ${formatCurrency(getSavedBillAmount(bill, 0))} via ${mode} for ${bill.billNumber || bill.invoiceNo || billId}?`)) return;
     paymentInFlight.current = true;
     setRecordingPaymentId(String(billId));
@@ -2597,11 +2631,11 @@ function ReceptionBilling() {
       setDiagnosticRows([]);
       setPharmacyRows([]);
 
-      printServiceInvoice({ ...details, invoiceNo: paymentInvoiceShape.invoiceNo, paymentStatus: paymentInvoiceShape.paymentStatus || paymentInvoiceShape.status, autoPrint });
+      printServiceInvoice({ ...details, paymentInstructions: invoicePaymentInstructions, invoiceNo: paymentInvoiceShape.invoiceNo, paymentStatus: paymentInvoiceShape.paymentStatus || paymentInvoiceShape.status, autoPrint });
       return true;
     }
 
-    printServiceInvoice({ ...details, autoPrint });
+    printServiceInvoice({ ...details, paymentInstructions: invoicePaymentInstructions, autoPrint });
     return true;
   };
 
@@ -3010,6 +3044,7 @@ function ReceptionBilling() {
     };
 
     printServiceInvoice({
+      paymentInstructions: invoicePaymentInstructions,
       type: billType === "pharmacy" ? "pharmacy" : "diagnostic",
       invoiceNo: bill.invoiceNo || bill.invoiceNumber || bill.billNumber,
       rows: normalizedRows,
@@ -3233,7 +3268,7 @@ function ReceptionBilling() {
     const logoUrl = branding.logoUrl;
     const headerTitle = branding.headerTitle || clinicName;
     const headerSubtitle = branding.headerSubtitle || "Clinic Management System";
-    const footerNote = branding.footerNote;
+    const footerNote = invoicePaymentInstructions?.footerText || branding.footerNote;
     const accentColor = branding.accentColor || "#12a4a1";
     const invoiceAmounts = getInvoiceAmounts({
       invoice: activeInvoice,
@@ -3587,6 +3622,7 @@ function ReceptionBilling() {
 
             <div style="display: inline-block; margin: 16px 0; break-inside: avoid; border-radius: 6px; padding: 4px 14px; font-weight: 900; transform: rotate(-6deg); text-transform: uppercase; z-index: 10; pointer-events: none; ${stampStyle}">${escapeHtml(normalizedPrintStatus)}</div>
             <section class="footer">
+              ${paymentInstructionsHtml(invoicePaymentInstructions)}
               <p class="foot-note">${escapeHtml(footerNote)}</p>
               <div class="signature">Authorized Signature</div>
             </section>
@@ -3681,6 +3717,13 @@ function ReceptionBilling() {
 
   return (
     <section className="rc-page rc-billing-page">
+      {paymentCheckoutInvoice && <InvoicePaymentCheckout key={String(getBillingPaymentBillId(paymentCheckoutInvoice))} invoice={paymentCheckoutInvoice} canPay={canCreateBill} onClose={() => setPaymentCheckoutInvoice(null)} onUpdated={async fresh => {
+        const next = { ...paymentCheckoutInvoice, ...fresh };
+        const saved = storeRecentServiceBill(next);
+        setRecentServiceBills(current => mergeRecentServiceBills(current, saved, [next]));
+        setInvoice(next); storeLatestInvoice(next);
+        setPaymentHistoryByBill(current => { const updated = { ...current }; delete updated[String(getBillingPaymentBillId(next))]; return updated; });
+      }} />}
       <div className="billing-bg-overlay" />
       <div className="billing-heartrate-wave compact-wave">
         <div className="billing-heartrate-telemetry-badge compact">
@@ -3950,6 +3993,7 @@ function ReceptionBilling() {
                           {recordingPaymentId === paymentHistoryKey ? "Recording..." : "Record payment"}
                         </button>
                       )}
+                      {canCreateBill && getBillingPaymentBillId(bill) && !['paid','cancelled','canceled'].includes(String(bill.paymentStatus || bill.PaymentStatus || bill.status || '').toLowerCase()) && <button type="button" className="rc-payment-history-btn" onClick={() => setPaymentCheckoutInvoice(bill)}><CreditCard size={14} />Pay invoice</button>}
                       <button
                         type="button"
                         className="rc-payment-refresh-btn"

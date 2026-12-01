@@ -212,30 +212,13 @@ const updateAppointmentStatusAPI = async (appointmentId, newStatus, headers = {}
   };
   const finalHeaders = { ...defaultHeaders, ...headers };
 
-  const routes = [
-    `${APPOINTMENTS_API}/${appointmentId}`,
-  ];
+  const response = await fetch(`${APPOINTMENTS_API}/${encodeURIComponent(appointmentId)}/status?status=${encodeURIComponent(newStatus)}`, {
+    method: "PATCH", headers: finalHeaders,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.message || data.title || "Unable to update appointment status.");
+  return data;
 
-  const payload = JSON.stringify({ status: newStatus });
-
-  for (const url of routes) {
-    try {
-      const response = await fetch(url, {
-        method: "PATCH",
-        headers: finalHeaders,
-        body: payload,
-      });
-      if (response.ok) {
-        const data = await response.json().catch(() => ({}));
-        return data || { status: newStatus };
-      }
-    } catch (err) {
-      console.warn(`Failed to update status at ${url}:`, err.message);
-    }
-  }
-
-  console.warn(`Could not update appointment ${appointmentId} to status "${newStatus}"`);
-  return { status: newStatus };
 };
 
 const getStepFromStatus = (status) => {

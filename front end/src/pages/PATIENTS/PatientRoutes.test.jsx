@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { PATIENT_PORTAL_OP_BILLS_KEY } from "../../utils/billingRevenue";
 import { findPatientBookingConflict, PatientBillsPage } from "./PatientRoutes";
@@ -50,7 +50,7 @@ describe("PatientBillsPage", () => {
       </MemoryRouter>
     );
 
-    expect(await screen.findByRole("button", { name: /download invoice/i })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^download$/i })).toBeInTheDocument();
   });
 
   it("shows diagnostic bills saved from the reception billing flow", async () => {
@@ -82,7 +82,7 @@ describe("PatientBillsPage", () => {
       </MemoryRouter>
     );
 
-    expect(await screen.findByText(/diagnostic/i)).toBeInTheDocument();
+    expect(await screen.findByText("DT-1101")).toBeInTheDocument();
   });
 
   it("shows OP bills only for the authenticated patient", async () => {
@@ -103,5 +103,27 @@ describe("PatientBillsPage", () => {
 
     expect(await screen.findByText("OP-MINE")).toBeInTheDocument();
     expect(screen.queryByText("OP-OTHER")).not.toBeInTheDocument();
+  });
+
+  it('sends only documented payment fields and keeps an unconfirmed invoice pending', async () => {
+    global.fetch.mockImplementation(async (url, options = {}) => {
+      if (options.method === 'POST') return { ok: true, json: async () => ({ success: true }) };
+      if (String(url).endsWith('/patient-portal/bills/123')) return {
+        ok: true, json: async () => ({ id: 123, patientId: 'p-1', paymentStatus: 'Pending', totalAmount: 500 }),
+      };
+      return { ok: true, json: async () => [] };
+    });
+    render(<MemoryRouter><PatientBillsPage
+      bills={[{ id: 123, patientId: 'p-1', invoiceNumber: 'OP-123', totalAmount: 500, status: 'Pending' }]}
+      patient={{ id: 'p-1', patientName: 'Ada Lovelace' }} visits={[]}
+    /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /^pay$/i }));
+    await waitFor(() => expect(global.fetch.mock.calls.some(([url, options]) =>
+      String(url).endsWith('/patient-portal/bills/123') && options?.cache === 'no-store'
+    )).toBe(true));
+    const [, options] = global.fetch.mock.calls.find(([, options]) => options?.method === 'POST');
+    expect(JSON.parse(options.body)).toEqual({ amount: 500, paymentMode: 'UPI' });
+    await waitFor(() => expect(screen.getByRole('button', { name: /^pay$/i })).toBeEnabled());
+    expect(screen.getByText(/pending.*₹500/i)).toBeInTheDocument();
   });
 });

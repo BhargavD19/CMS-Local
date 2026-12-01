@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -17,6 +17,9 @@ import {
   fetchSubscriptionPlans,
   getDemoCheckoutToken,
   hasVerifiedAdminSession,
+  fetchAdminSubscriptionAccount,
+  rememberSubscriptionPlan,
+  SUBSCRIPTION_RETURN_PATH_KEY,
   getSubscriptionPurchaseId,
   initiateSubscriptionPayment,
 } from "../utils/subscriptionFlow";
@@ -95,11 +98,10 @@ export default function SubscriptionCheckoutPage() {
   const [paymentMethods, setPaymentMethods] = useState([]);
   const [gatewayConfigured, setGatewayConfigured] = useState(false);
   const [paymentMethodsError, setPaymentMethodsError] = useState("");
-  const [details, setDetails] = useState({
-    name: "",
-    email: "",
-    phone: "",
-  });
+  const [account, setAccount] = useState(null);
+  const [accountLoading, setAccountLoading] = useState(true);
+  const [accountError, setAccountError] = useState("");
+  const submitLock = useRef(false);
   const [paymentMethod, setPaymentMethod] = useState("");
   const [demoPaymentResult, setDemoPaymentResult] = useState("Success");
   const [confirmed, setConfirmed] = useState(false);
@@ -112,6 +114,22 @@ export default function SubscriptionCheckoutPage() {
 
   useEffect(() => {
     let active = true;
+    if (!hasVerifiedAdminSession()) {
+      setAccountLoading(false);
+      return undefined;
+    }
+    fetchAdminSubscriptionAccount().then(value => {
+      if (active) setAccount(value);
+    }).catch(failure => {
+      if (active) setAccountError(failure.message || "Unable to verify your Admin session. Sign in again to continue.");
+    }).finally(() => { if (active) setAccountLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setPaymentMethodsError("");
     Promise.all([fetchSubscriptionPlans(), fetchSubscriptionPaymentMethods()])
       .then(([items, paymentOptions]) => {
         if (!active) return;
@@ -119,6 +137,7 @@ export default function SubscriptionCheckoutPage() {
         const selected = activePlans.find((item) => String(item.id) === String(planId));
         setPlans(activePlans);
         setPlan(selected);
+        if (selected) rememberSubscriptionPlan(selected);
         setPaymentMethods(paymentOptions.methods);
         setGatewayConfigured(paymentOptions.gatewayConfigured);
         setPaymentMethod((current) =>
@@ -167,25 +186,28 @@ export default function SubscriptionCheckoutPage() {
     if (!selected) return;
     setPlan(selected);
     setConfirmed(false);
-    sessionStorage.setItem(
-      "cmsSelectedSubscriptionPlan",
-      JSON.stringify(selected)
-    );
+    rememberSubscriptionPlan(selected);
+    navigate(`/subscribe/${encodeURIComponent(selected.id)}`, { replace: true });
   };
 
   const submit = async (event) => {
     event.preventDefault();
-    if (submitting) return;
-    if (!hasVerifiedAdminSession()) {
+    if (submitLock.current) return;
+    if (!account || !hasVerifiedAdminSession()) {
       setSubmitError("Sign in with a verified Admin account before starting subscription checkout.");
       return;
     }
+    if (!plan || !confirmed || !paymentMethod || !paymentMethods.some(method => method.code === paymentMethod)) {
+      setSubmitError("Select an available payment method and confirm your plan before continuing.");
+      return;
+    }
+    submitLock.current = true;
     setSubmitting(true);
     setSubmitError("");
     const request = {
       plan,
       includesLab: Boolean(plan.includesLab),
-      customer: details,
+      customer: { name: account.name, email: account.email, phone: account.mobileNumber },
       paymentMethod,
       paymentConfirmed: confirmed,
     };
@@ -194,9 +216,6 @@ export default function SubscriptionCheckoutPage() {
     try {
       if (!activePurchaseId) {
         const purchase = await createSubscriptionCheckout({
-          name: details.name,
-          email: details.email,
-          mobileNumber: details.phone,
           subscriptionPlanId: plan.id,
           paymentMethod,
         });
@@ -248,6 +267,7 @@ export default function SubscriptionCheckoutPage() {
         setSubmitError(failure.message || "Unable to submit the subscription request.");
       }
     } finally {
+      submitLock.current = false;
       setSubmitting(false);
     }
   };
@@ -270,7 +290,8 @@ export default function SubscriptionCheckoutPage() {
     }
   };
   const continueAfterApproval = () => {
-    navigate("/");
+    sessionStorage.removeItem(SUBSCRIPTION_RETURN_PATH_KEY);
+    navigate("/subscription");
   };
 
   return (
@@ -298,10 +319,12 @@ export default function SubscriptionCheckoutPage() {
         </div>
       ) : (
         <section className="subscription-form-page">
-          <AdminRegistration />
-          {!hasVerifiedAdminSession() ? (
+          {accountLoading ? <div className="landing-plan-state" role="status">Checking your Admin account...</div> : null}
+          {!accountLoading && !account && !hasVerifiedAdminSession() ? <AdminRegistration returnTo={`/subscribe/${plan.id}`} /> : null}
+          {!accountLoading && !account ? (
             <div className="landing-payment-error" role="status">
-              Subscription checkout requires a verified Admin account. <Link to="/login">Sign in as Admin</Link>, then return to this plan.
+              {accountError || "Already registered and verified? Sign in to purchase this plan using your saved account details."}{" "}
+              <Link to="/login" state={{ from: `/subscribe/${plan.id}` }}>Sign in to purchase this plan</Link>
             </div>
           ) : null}
           <div className="landing-checkout">
@@ -312,7 +335,7 @@ export default function SubscriptionCheckoutPage() {
                 {plan.durationMonths === 1 ? "month" : "months"}
               </h3>
               <strong>{formatIndianCurrency(plan.price)}</strong>
-              <p>{plan.name}</p><p>Branches: {plan.maxBranches ?? "Not specified"} ? Appointments/day: {plan.dailyAppointmentLimit ?? "Not specified"}</p><ul>{plan.benefits.map(benefit => <li key={benefit}>{benefit}</li>)}</ul>
+              <p>{plan.name}</p><p>Branches: {plan.maxBranches ?? "Not specified"} · Appointments/day: {plan.dailyAppointmentLimit ?? "Not specified"}</p><ul>{plan.benefits.map(benefit => <li key={benefit}>{benefit}</li>)}</ul>
               <p className="landing-lab-summary">
                 {plan.includesLab ? "With Lab" : "Without Lab"}
               </p>
@@ -340,9 +363,9 @@ export default function SubscriptionCheckoutPage() {
                 {paymentOutcome.statusCheckError ? <p className="landing-payment-error" role="alert">Payment initiation was recorded, but the payment status could not be confirmed: {paymentOutcome.statusCheckError}</p> : null}
                 {paymentOutcome.status === "approved" ? (
                   <>
-                    <p className="landing-payment-result-note">Purchase ID: {purchaseId}. Your paid purchase is awaiting Admin account creation. The Super Admin will create the account and initiate password setup; you can sign in after receiving those setup instructions.</p>
+                    <p className="landing-payment-result-note">Purchase ID: {purchaseId}. Payment is confirmed for your Admin account. Open your subscription to check activation and continue clinic setup.</p>
                     <button type="button" onClick={continueAfterApproval}>
-                      Return to Home <ArrowRight size={17} />
+                      View my subscription <ArrowRight size={17} />
                     </button>
                   </>
                 ) : paymentOutcome.status === "rejected" ? (
@@ -358,9 +381,9 @@ export default function SubscriptionCheckoutPage() {
                   </>
                 )}
               </section>
-            ) : (
+            ) : account ? (
             <form className="landing-checkout-form" onSubmit={submit}>
-              <fieldset className="landing-lab-options">
+              <fieldset className="landing-lab-options" disabled={submitting || Boolean(purchaseId)}>
                 <legend>
                   <span>Choose {accessModule === "lab" ? "lab" : "pharmacy"} access</span>
                   <label className="landing-access-module-select">
@@ -411,51 +434,17 @@ export default function SubscriptionCheckoutPage() {
                 ))}
               </fieldset>
 
-              <h3>Basic details</h3>
-              <div className="landing-checkout-fields">
-                <label>
-                  Full name
-                  <input
-                    required
-                    autoComplete="name"
-                    value={details.name}
-                    onChange={(event) =>
-                      setDetails({ ...details, name: event.target.value })
-                    }
-                  />
-                </label>
-                <label>
-                  Email address
-                  <input
-                    required
-                    type="email"
-                    autoComplete="email"
-                    maxLength={254}
-                    value={details.email}
-                    onChange={(event) =>
-                      setDetails({ ...details, email: event.target.value })
-                    }
-                  />
-                </label>
-                <label>
-                  Phone number
-                  <input
-                    required
-                    type="tel"
-                    inputMode="numeric"
-                    pattern="^(?!([0-9])\\1{9})[6-9][0-9]{9}$"
-                    autoComplete="tel"
-                    maxLength={10}
-                    title="Enter a valid 10-digit Indian mobile number starting with 6-9."
-                    value={details.phone}
-                    onChange={(event) =>
-                      setDetails({ ...details, phone: event.target.value })
-                    }
-                  />
-                </label>
-              </div>
+              <section className="landing-checkout-account" aria-label="Purchasing Admin account">
+                <h3>Purchasing with your Admin account</h3>
+                <p>Your registered account details are used automatically.</p>
+                <dl>
+                  {account.name && <><dt>Name</dt><dd>{account.name}</dd></>}
+                  <dt>Email</dt><dd>{account.email}</dd>
+                  {account.mobileNumber && <><dt>Mobile number</dt><dd>{account.mobileNumber}</dd></>}
+                </dl>
+              </section>
 
-              <fieldset className="landing-payment-methods" disabled={!paymentMethods.length || submitting}>
+              <fieldset className="landing-payment-methods" disabled={!paymentMethods.length || submitting || Boolean(purchaseId)}>
                 <legend>Payment option</legend>
                 {paymentMethods.map((method) => (
                   <label key={method.code}>
@@ -472,6 +461,7 @@ export default function SubscriptionCheckoutPage() {
                   </label>
                 ))}
               </fieldset>
+              {!paymentMethods.length ? <p className="landing-payment-error" role="status">Online payment is currently unavailable. Please contact the platform administrator to enable subscription payments.</p> : null}
               {!gatewayConfigured && paymentMethods.length ? (
                 <div className="landing-demo-payment-settings">
                   <small className="landing-payment-note landing-demo-payment-note">
@@ -514,7 +504,7 @@ export default function SubscriptionCheckoutPage() {
               <button
                 className="landing-pay-button"
                 type="submit"
-                disabled={!hasVerifiedAdminSession() || !confirmed || submitting || !paymentMethod || !paymentMethods.length}
+                disabled={!account || !confirmed || submitting || !paymentMethod || !paymentMethods.length}
               >
                 {submitting
                   ? "Initiating payment..."
@@ -522,11 +512,10 @@ export default function SubscriptionCheckoutPage() {
                 <ArrowRight size={17} />
               </button>
               <small className="landing-payment-note">
-                <ShieldCheck size={14} /> Your selection will continue through
-                the existing subscription flow.
+                <ShieldCheck size={14} /> Your subscription will be linked to your signed-in Admin account.
               </small>
             </form>
-            )}
+            ) : <section className="landing-checkout-form"><h3>{accountLoading ? "Checking your account" : "Sign in to continue"}</h3><p>Your selected plan will be ready after sign-in. Your registered account details will be used automatically.</p></section>}
           </div>
         </section>
       )}

@@ -8,6 +8,7 @@ import { recordAuditLog } from '../pages/SUPERADMIN/superAdminApi';
 import { useToast } from '../components/ToastProvider';
 import { validateGmail } from '../utils/validation';
 import { syncAdminRoleMatrixFromBackend } from '../utils/rolePermissions';
+import { getAdminSubscriptionDestination } from '../utils/subscriptionFlow';
 import ThemePicker from '../components/ThemePicker';
 const EyeIcon = () => (
   <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -220,6 +221,7 @@ const clearStoredSession = () => {
     'userRole',
     'adminEmail',
     'adminName',
+    'adminMobileNumber',
     'adminId',
     'adminUserId',
     'userId',
@@ -595,6 +597,13 @@ const AdminLogin = () => {
       setSessionItem('adminRole', role);
       setSessionItem('adminEmail', loginEmail);
       setSessionItem('adminName', displayName);
+      let registration = {};
+      try { registration = JSON.parse(sessionStorage.getItem('cmsAdminRegistration') || '{}'); } catch { /* No registration draft. */ }
+      const registrationMatches = String(registration.email || '').toLowerCase() === String(loginEmail).toLowerCase();
+      const mobileNumber = getFirstText(authData.mobileNumber, authData.phoneNumber, authData.phone,
+        getClaim(claims, 'mobileNumber', 'MobileNumber', 'phone_number'), registrationMatches ? registration.mobileNumber : '');
+      if (mobileNumber) setSessionItem('adminMobileNumber', mobileNumber);
+      sessionStorage.removeItem('cmsAdminRegistration');
       await syncAdminRoleMatrixFromBackend(
         {
           id: adminUserId,
@@ -611,7 +620,7 @@ const AdminLogin = () => {
         authData
       );
       toast.success({ title: 'Login successful', description: 'Welcome back!' });
-      navigate('/dashboard', { replace: true });
+      navigate(await getAdminSubscriptionDestination(location.state?.from), { replace: true });
     } catch {
       setErrors({
         api: 'Unable to reach server. Please try again.',
