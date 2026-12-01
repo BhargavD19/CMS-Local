@@ -1,7 +1,7 @@
-import { API_ENDPOINTS, apiUrl } from "../config/api";
+import { API_ENDPOINTS, apiUrl, getApiSessionToken } from "../config/api";
 import { getStoredHospitalId } from "./branchApi.jsx";
 import { createCmsPaymentOrder, verifyCmsPayment, fetchCmsPaymentStatus } from './paymentApi';
-import { runVerifiedCheckout } from './razorpayCheckout.mjs';
+import { runVerifiedCheckout } from './paymentApi';
 export const CMS_MODULES=["Dashboard","Branches","Doctors","Receptionists","Nurses","Lab Technicians","Lab Files","Patients","Appointments","Schedule Settings","Roles & Permissions","User Management","Reports","Settings"].map((key)=>({key,label:key==="Branches"?"Branches / Clinics":key,monthlyPrice:{Dashboard:0,Branches:400,Doctors:700,Receptionists:450,Nurses:450,"Lab Technicians":500,"Lab Files":350,Patients:650,Appointments:600,"Schedule Settings":300,"Roles & Permissions":300,"User Management":450,Reports:800,Settings:250}[key]||0}));
 export const LAB_MODULE_KEYS=["Lab Technicians","Lab Files"];
 export const NON_LAB_MODULE_KEYS=CMS_MODULES.map((m)=>m.key).filter((key)=>!LAB_MODULE_KEYS.includes(key));
@@ -11,22 +11,70 @@ export const SUBSCRIPTION_TX_STORAGE_KEY="cms_subscription_transactions";
 export const SUBSCRIPTION_PLANS_STORAGE_KEY="cms_subscription_plans";
 export const LANDING_SUBSCRIPTION_REQUESTS_KEY="cms_landing_subscription_requests";
 const todayIso=()=>new Date().toISOString().slice(0,10);
-const getAuthToken = () => {
-  const isSuperAdmin = typeof window !== "undefined" && window.location?.pathname?.startsWith("/superadmin");
-  const keys = isSuperAdmin ? ["superAdminToken", "adminToken", "token"] : ["adminToken", "token", "superAdminToken"];
-  for (const storage of [sessionStorage, localStorage]) {
-    for (const key of keys) {
-      const token = storage.getItem(key);
-      if (token) return token;
-    }
-  }
-  return "";
+const getAuthToken = () => getApiSessionToken();
+const subscriptionSessionValue = key => sessionStorage.getItem(key) || localStorage.getItem(key) || "";
+export const SUBSCRIPTION_RETURN_PATH_KEY = "cmsSubscriptionReturnPath";
+const adminRole = role => ["admin", "clinicadmin"].includes(String(role || "").toLowerCase().replace(/[^a-z0-9]/g, ""));
+export const getAdminSubscriptionAccount = () => {
+  const token = subscriptionSessionValue("adminToken") || subscriptionSessionValue("token");
+  if (!token || token === "static-superadmin-token") return null;
+  let claims = {};
+  try {
+    const payload = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const bytes = Uint8Array.from(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, "=")), character => character.charCodeAt(0));
+    claims = JSON.parse(new TextDecoder().decode(bytes));
+  } catch { /* Older sessions can still use their stored role; the API validates them. */ }
+  const role = claims.role || claims["http://schemas.microsoft.com/ws/2008/06/identity/claims/role"] || subscriptionSessionValue("adminRole") || subscriptionSessionValue("userRole");
+  if (!adminRole(role) || (claims.exp && Number(claims.exp) * 1000 <= Date.now())) return null;
+  const email = claims.email || claims["http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress"] || subscriptionSessionValue("adminEmail");
+  let registration = {};
+  try { registration = JSON.parse(sessionStorage.getItem("cmsAdminRegistration") || "{}"); } catch { /* No registration draft. */ }
+  const matchingRegistration = String(registration.email || "").toLowerCase() === String(email || "").toLowerCase() ? registration : {};
+  return {
+    role, email,
+    name: claims.name || claims["http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name"] || subscriptionSessionValue("adminName") || matchingRegistration.name || "",
+    mobileNumber: claims.mobileNumber || claims.phone_number || subscriptionSessionValue("adminMobileNumber") || matchingRegistration.mobileNumber || "",
+  };
 };
-export const hasVerifiedAdminSession = () => {
-  const readSessionValue = (key) => sessionStorage.getItem(key) || localStorage.getItem(key) || "";
-  const token = readSessionValue("adminToken");
-  const role = String(readSessionValue("adminRole") || readSessionValue("userRole")).trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
-  return Boolean(token) && ["admin", "clinicadmin"].includes(role);
+export const hasVerifiedAdminSession = () => Boolean(getAdminSubscriptionAccount());
+
+export const getSubscriptionReturnPath = candidate => {
+  const path = candidate || sessionStorage.getItem(SUBSCRIPTION_RETURN_PATH_KEY) || "";
+  return /^\/(?:plans|subscribe\/[1-9]\d*)$/.test(path) ? path : "";
+};
+export const rememberSubscriptionPlan = plan => {
+  if (!Number.isInteger(Number(plan?.id)) || Number(plan.id) < 1) return;
+  sessionStorage.setItem("cmsSelectedSubscriptionPlan", JSON.stringify(plan));
+  sessionStorage.setItem(SUBSCRIPTION_RETURN_PATH_KEY, `/subscribe/${Number(plan.id)}`);
+};
+
+export const fetchAdminSubscriptionAccount = async () => {
+  const account = getAdminSubscriptionAccount();
+  if (!account) throw new Error("Sign in with your verified Admin account to purchase a plan.");
+  const response = await requestJson(API_ENDPOINTS.auth.me);
+  const current = response?.data ?? response;
+  if (!adminRole(current?.role ?? current?.roleName)) throw new Error("Sign in with an Admin account to purchase a clinic subscription.");
+  if (current.isEmailVerified === false || current.emailVerified === false) throw new Error("Verify your registration email before purchasing a subscription.");
+  const email = current.email || account.email;
+  const sameAccount = String(email).toLowerCase() === String(account.email).toLowerCase();
+  if (!sameAccount) throw new Error("Your account session changed. Sign in again before purchasing a subscription.");
+  return {
+    ...account, email,
+    name: current.name || current.fullName || account.name,
+    mobileNumber: current.mobileNumber || current.phoneNumber || current.phone || account.mobileNumber,
+  };
+};
+
+export const getAdminSubscriptionDestination = async candidate => {
+  const returnPath = getSubscriptionReturnPath(candidate);
+  sessionStorage.removeItem(SUBSCRIPTION_RETURN_PATH_KEY);
+  if (returnPath) return returnPath;
+  try {
+    const subscription = await fetchMySubscription();
+    return String(subscription?.status || "").toLowerCase() === "active" ? "/dashboard" : "/plans";
+  } catch (error) {
+    return [403, 404].includes(error.status) ? "/plans" : "/subscription";
+  }
 };
 const requestJson=async(path,options={})=>{const{body,headers,skipAuth=false,...rest}=options;const token=skipAuth?"":getAuthToken();const response=await fetch(apiUrl(path),{cache:"no-store",...rest,headers:{"Content-Type":"application/json","ngrok-skip-browser-warning":"true",...(token?{Authorization:"Bearer "+token}:{}),...headers},body:body!==undefined?JSON.stringify(body):undefined});const text=await response.text();let payload=null;if(text){try{payload=JSON.parse(text)}catch{payload=text}}if(!response.ok){const detail=payload?.message||payload?.title||payload?.error;const error=new Error(detail|| (response.status===403?"Access denied for /api/"+path+" (403). Sign in with the required account role.":"Request to /api/"+path+" failed with status "+response.status));error.status=response.status;error.endpoint=path;error.payload=payload;throw error;}return payload};
 const parseList=(value)=>Array.isArray(value)?value:Array.isArray(value?.data)?value.data:Array.isArray(value?.items)?value.items:Array.isArray(value?.results)?value.results:Array.isArray(value?.records)?value.records:Array.isArray(value?.subscriptions)?value.subscriptions:Array.isArray(value?.subscriptionRequests)?value.subscriptionRequests:Array.isArray(value?.requests)?value.requests:Array.isArray(value?.plans)?value.plans:Array.isArray(value?.methods)?value.methods:Array.isArray(value?.paymentMethods)?value.paymentMethods:Array.isArray(value?.renewals)?value.renewals:Array.isArray(value?.renewalPurchases)?value.renewalPurchases:Array.isArray(value?.pendingPayments)?value.pendingPayments:Array.isArray(value?.pendingPurchases)?value.pendingPurchases:Array.isArray(value?.payments)?value.payments:Array.isArray(value?.purchases)?value.purchases:Array.isArray(value?.history)?value.history:[];
@@ -231,17 +279,17 @@ export const updateAdminSubscriptionPlan=async(id,plan)=>{
   const result=unwrap(await requestJson(path,{method:"PUT",body:payload}));
   return result&&typeof result==="object"?normalizeSubscriptionPlan(result):normalizeSubscriptionPlan({...payload,id});
 };
-export const createSubscriptionCheckout=async({name,email,mobileNumber,subscriptionPlanId,paymentMethod})=>{
-  if (!hasVerifiedAdminSession()) throw new Error("Sign in with a verified Admin account before starting subscription checkout.");
+export const createSubscriptionCheckout=async({subscriptionPlanId,paymentMethod})=>{
+  const account = await fetchAdminSubscriptionAccount();
   const payload={
-    name:String(name||"").trim(),
-    email:String(email||"").trim(),
-    mobileNumber:String(mobileNumber||"").trim(),
+    ...(account.name ? { name: String(account.name).trim() } : {}),
+    ...(account.email ? { email: String(account.email).trim() } : {}),
+    ...(account.mobileNumber ? { mobileNumber: String(account.mobileNumber).trim() } : {}),
     subscriptionPlanId:Number(subscriptionPlanId),
     paymentMethod:String(paymentMethod||"").trim(),
   };
-  if(!payload.name||!payload.email||!payload.mobileNumber||!Number.isInteger(payload.subscriptionPlanId)||payload.subscriptionPlanId<1||!payload.paymentMethod){
-    throw new Error("Enter valid customer details, select a plan, and choose a payment method.");
+  if(!Number.isInteger(payload.subscriptionPlanId)||payload.subscriptionPlanId<1||!payload.paymentMethod){
+    throw new Error("Select a plan and an available payment method.");
   }
   return unwrap(await requestJson(API_ENDPOINTS.subscriptions.checkout,{method:"POST",body:payload}));
 };
@@ -257,7 +305,9 @@ export const initiateSubscriptionPayment=async(purchaseId,paymentMethod,{authent
   if(!Number.isInteger(Number(purchaseId))||Number(purchaseId)<1)throw new Error("The checkout response did not include a valid purchase ID.");
   const method=String(paymentMethod||"").trim();
   if(!method)throw new Error("Select a payment method.");
-  const order = await createCmsPaymentOrder(purchaseId);
+  const initiation = unwrap(await requestJson(API_ENDPOINTS.subscriptions.initiatePayment, { method: 'POST', body: { purchaseId: Number(purchaseId), paymentMethod: method } }));
+  const checkout = initiation?.checkoutOptions ?? initiation?.checkout ?? initiation;
+  const order = (checkout?.paymentSessionId || checkout?.payment_session_id) ? initiation : await createCmsPaymentOrder(purchaseId);
   return unwrap(await runVerifiedCheckout({ response: order, verify: body => verifyCmsPayment({ purchaseId: Number(purchaseId), ...body }) }));
 };
 export const confirmDemoSubscriptionPayment=async(purchaseId,paymentMethod,simulateResult,demoToken)=>{
@@ -291,23 +341,7 @@ export const fetchPendingSubscriptionPayments=async()=>{
   }));
 };
 export const fetchAdminDemoPurchases=async()=>{
-  const response=unwrap(await requestJson(API_ENDPOINTS.subscriptions.adminDemoPurchases));
-  const rows=Array.isArray(response?.demoPurchases)?response.demoPurchases:parseList(response);
-  return rows.map((row)=>({
-    ...row,
-    id:getSubscriptionPurchaseId(row),
-    customerName:row.name??row.Name??row.customerName??row.CustomerName??"",
-    email:row.email??row.Email??row.customerEmail??row.CustomerEmail??"",
-    planName:row.planName??row.PlanName??row.subscriptionPlan?.name??row.SubscriptionPlan?.Name??row.plan?.name??row.Plan?.Name??"",
-    amount:optionalNumber(row.amount??row.Amount??row.price??row.Price),
-    paymentMethod:row.paymentMethod??row.PaymentMethod??"",
-    paymentStatus:row.paymentStatus??row.PaymentStatus??row.payment?.status??row.Payment?.Status??row.status??row.Status??"",
-    purchaseType:row.purchaseType??row.PurchaseType??"",
-    adminCreationStatus:row.adminCreationStatus??row.AdminCreationStatus??"",
-    eligibleForAdminCreation:row.eligibleForAdminCreation??row.EligibleForAdminCreation??null,
-    createdAt:row.createdAt??row.CreatedAt??"",
-    ...readPurchasedEntitlements(row,row.purchasedPlan??row.subscriptionPlan??row.plan??{}),
-  }));
+  throw new Error("Demo purchase history is unavailable. Review pending purchases and Admin onboarding instead.");
 };
 export const fetchSubscriptionPaymentStatus=async(purchaseId)=>{
   if(!Number.isInteger(Number(purchaseId))||Number(purchaseId)<1)throw new Error("A valid purchase ID is required to check payment status.");
@@ -429,9 +463,8 @@ export const fetchClinicSubscription = async (hospitalId = getStoredHospitalId()
   }
 };
 
-export const assignSubscriptionToClinic = async ({ hospitalId, subscriptionPlanId, startDate, paidAmount, paymentReference, paymentDate }) => {
-  const payload = { hospitalId: Number(hospitalId) || hospitalId, subscriptionPlanId: Number(subscriptionPlanId) || subscriptionPlanId, ...(startDate ? { startDate } : {}), ...(paidAmount != null ? { paidAmount: Number(paidAmount) } : {}), ...(paymentReference ? { paymentReference } : {}), ...(paymentDate ? { paymentDate } : {}) };
-  return unwrap(await requestJson(API_ENDPOINTS.subscriptions.assign, { method: "POST", body: payload }));
+export const assignSubscriptionToClinic = async () => {
+  throw new Error("Manual subscription assignment is unavailable. The Admin must use subscription checkout or renewal.");
 };
 export const buildDefaultSubscription=()=>null;
 export const upsertSubscription=(subscription)=>{const current=readSubscriptions();const key=String(subscription.hospitalId||subscription.adminEmail||subscription.adminId||"").toLowerCase();const next=current.filter((item)=>String(item.hospitalId||item.adminEmail||item.adminId||"").toLowerCase()!==key);const saved=normalizeClinicSubscription(subscription);saveSubscriptions([saved,...next]);saveSubscriptionTransactions([{id:"txn-"+Date.now(),type:subscription.transactionType||"Subscription",adminEmail:saved.adminEmail,adminName:saved.adminName,clinicName:saved.clinicName,planName:saved.planName,modules:saved.modules,amount:saved.amount,date:todayIso(),status:saved.status},...readSubscriptionTransactions()]);return saved};

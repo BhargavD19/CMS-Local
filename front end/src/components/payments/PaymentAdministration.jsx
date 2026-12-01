@@ -1,17 +1,21 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as api from '../../utils/paymentApi';
 import {
   merchantSettingsBody, paymentAmount, paymentDateQuery, paymentRecordList,
   merchantSettingsCreateBody, positiveRecordId, publicPaymentData, unwrapPaymentData, validateSettlementRows,
-} from '../../utils/paymentAdministration.mjs';
+} from '../../utils/paymentApi';
 import './PaymentAdministration.css';
+import PaymentOperations from './PaymentOperations';
 
 const label = value => value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
 const textValue = value => {
   if (value == null) return '—';
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (typeof value === 'object') return <dl>{Object.entries(value).map(([key, item]) => <React.Fragment key={key}><dt>{label(key)}</dt><dd>{textValue(item)}</dd></React.Fragment>)}</dl>;
-  return String(value);
+  const string = String(value);
+  if (/^https?:\/\//i.test(string)) return <a href={string} target="_blank" rel="noopener noreferrer">Open payment resource</a>;
+  if (/^data:image\/(png|jpeg|webp);base64,/i.test(string)) return <img src={string} alt="Payment QR code" style={{ maxWidth: 220 }} />;
+  return string;
 };
 
 function Results({ value }) {
@@ -60,97 +64,117 @@ const Mode = ({ value, onChange, all = false }) => <Field title="Payment mode"><
 function MerchantSettings({ cms, canEdit }) {
   const request = useRequest();
   const [loaded, setLoaded] = useState(false);
-  const [method, setMethod] = useState('upi');
-  const [upiQr, setUpiQr] = useState(null);
-  const [bankProof, setBankProof] = useState(null);
-  const [form, setForm] = useState({ merchantName: '', mode: 'Test', isEnabled: false, credentialReference: '', keyId: '', keySecret: '', webhookSecret: '' });
-  const [requestError, setRequestError] = useState('');
-  const change = event => setForm(current => ({ ...current, [event.target.name]: event.target.type === 'checkbox' ? event.target.checked : event.target.value }));
+  const [savedSettings, setSavedSettings] = useState(null);
+  const [savedError, setSavedError] = useState('');
+  const [confirmedSettings, setConfirmedSettings] = useState(false);
+  const readSavedSettings = response => {
+    const data = unwrapPaymentData(response);
+    const saved = data?.settings ?? data?.merchantSettings ?? data;
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !saved.merchantName || (saved.success === false || saved.isSuccess === false)) throw new Error('Saved merchant settings could not be confirmed.');
+    return { merchantName: saved.merchantName, mode: saved.mode, isEnabled: saved.isEnabled === true, appId: saved.appId ?? '', credentialReference: saved.credentialReference ?? '' };
+  };
+  useEffect(() => {
+    let active = true;
+    setSavedSettings(null); setSavedError('');
+    Promise.resolve().then(() => cms ? api.fetchCmsMerchantSettings() : api.fetchHospitalMerchantSettings()).then(response => {
+      const saved = readSavedSettings(response);
+      if (active) setSavedSettings(saved);
+    }).catch(failure => { if (active) setSavedError(failure.status === 403
+      ? 'Your account does not have permission to manage merchant settings. Contact your platform administrator.'
+      : 'Saved merchant settings are unavailable. Use Load merchant settings to retry.'); });
+    return () => { active = false; };
+  }, [cms]);
+  const refreshSavedSettings = async expected => {
+    try {
+      const response = await (cms ? api.fetchCmsMerchantSettings() : api.fetchHospitalMerchantSettings());
+      const saved = readSavedSettings(response);
+      setSavedSettings(saved);
+      if (['merchantName', 'mode', 'isEnabled', 'appId', 'credentialReference'].some(key => expected[key] !== undefined && saved[key] !== expected[key])) {
+        setSavedError('The server returned different saved details. Review them before submitting again.');
+        return false;
+      }
+      setSavedError('');
+      return true;
+    } catch { setSavedSettings(null); setSavedError('The save request completed, but saved details could not be reloaded. Refresh before submitting again.'); return false; }
+  };
+  const [form, setForm] = useState({ merchantName: '', mode: 'Test', isEnabled: false, credentialReference: '', appId: '', secretKey: '' });
+  const [connection, setConnection] = useState({ credentialId: '', orderId: '' });
+  const change = event => { setConfirmedSettings(false); setForm(current => ({ ...current, [event.target.name]: event.target.type === 'checkbox' ? event.target.checked : event.target.value })); };
   const load = () => request.run(async () => {
     const response = await (cms ? api.fetchCmsMerchantSettings() : api.fetchHospitalMerchantSettings());
     const data = unwrapPaymentData(response);
     const saved = data?.settings ?? data?.merchantSettings ?? data;
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('Merchant settings were not returned in a supported format.');
-    setForm({ merchantName: saved.merchantName ?? '', mode: saved.mode === 'Live' ? 'Live' : 'Test', isEnabled: saved.isEnabled === true, credentialReference: saved.credentialReference ?? '', keyId: saved.keyId ?? '', keySecret: '', webhookSecret: '' });
-    setLoaded(true);
+    setForm({ merchantName: saved.merchantName ?? '', mode: saved.mode === 'Live' ? 'Live' : 'Test', isEnabled: saved.isEnabled === true, credentialReference: saved.credentialReference ?? '', appId: saved.appId ?? '', secretKey: '' });
+    setSavedSettings(readSavedSettings(response)); setSavedError('');
+    setLoaded(true); setConfirmedSettings(false);
     return response;
   });
   const loadCredentials = () => request.run(() => cms ? api.fetchCmsMerchantCredentials() : api.fetchHospitalMerchantCredentials());
   const create = () => request.run(async () => {
+    if (!canEdit || !confirmedSettings) throw new Error('Confirm the merchant details before saving.');
     const body = merchantSettingsCreateBody(form);
     try {
       const response = await (cms ? api.createCmsMerchantSettings(body) : api.createHospitalMerchantSettings(body));
-      setLoaded(true);
-      return response;
+      const value = unwrapPaymentData(response);
+      if (value?.success === false || value?.isSuccess === false) throw new Error(value.message || 'Merchant settings were not saved.');
+      setLoaded(true); setConfirmedSettings(false);
+      const verified = await refreshSavedSettings(body);
+      return { message: verified ? 'Merchant settings saved and confirmed.' : 'Save accepted; reload confirmation is pending.' };
     }
-    finally { setForm(current => ({ ...current, keySecret: '', webhookSecret: '' })); }
+    finally { setForm(current => ({ ...current, secretKey: '' })); }
   });
   const remove = () => request.run(async () => {
     if (!window.confirm('Delete saved merchant settings and credentials?')) throw new Error('Deletion cancelled.');
     const response = await (cms ? api.deleteCmsMerchantSettings() : api.deleteHospitalMerchantSettings());
-    setLoaded(false);
-    setForm(current => ({ ...current, isEnabled: false, keyId: '', keySecret: '', webhookSecret: '' }));
+    setLoaded(false); setSavedSettings(null); setSavedError(''); setConfirmedSettings(false);
+    setForm(current => ({ ...current, isEnabled: false, appId: '', secretKey: '' }));
     return response;
   });
-  const notReady = event => { event.preventDefault(); setRequestError('This upload is not connected yet: backend Swagger has no UPI or bank settings upload/read endpoint. Nothing was uploaded or saved.'); };
-  const methods = [
-    { id: 'upi', title: 'UPI', description: '' },
-    { id: 'bank', title: 'Bank transfer / Net banking', description: '' },
-    { id: 'card', title: 'Debit / credit cards', description: '' },
-  ];
   return <>
-    <div className="payment-method-setup" aria-label="Merchant payment methods">
-      {methods.map(item => <button key={item.id} type="button" className={`payment-method-setup-card${method === item.id ? ' is-selected' : ''}`} aria-pressed={method === item.id} onClick={() => { setMethod(item.id); request.setError(''); request.setResult(null); }}>
-        <strong>{item.title}</strong><span>{item.description}</span><small>{item.id === 'card' ? 'Gateway configuration' : 'Merchant details upload'}</small>
-      </button>)}
-    </div>
-    {method === 'upi' && <section className="payment-method-setup-form" aria-labelledby="upi-merchant-title">
-      <h3 id="upi-merchant-title">UPI merchant setup</h3><p>Add the UPI payment details shown to patients during billing.</p>
-      <form onSubmit={notReady}><div className="payment-api-grid">
-        <Field title="Merchant / account name"><input required maxLength={150} /></Field>
-        <Field title="UPI ID"><input required placeholder="merchant@bank" /></Field>
-        <Field title="UPI QR code image (PNG or JPG)"><input type="file" accept="image/png,image/jpeg" onChange={event => setUpiQr(event.target.files?.[0] ?? null)} /></Field>
-      </div><p>{upiQr ? `Selected: ${upiQr.name}` : 'Choose a merchant QR image if you use a static QR.'}</p>
-      <button type="submit" disabled={!canEdit || request.busy}>Upload UPI details</button></form>
+    {<section className="payment-method-setup-form" aria-label="Saved merchant payment settings">
+      <h3>Saved merchant payment settings</h3>
+      {savedSettings && <dl><dt>Merchant</dt><dd>{savedSettings.merchantName}</dd><dt>Gateway</dt><dd>Cashfree</dd><dt>Mode</dt><dd>{savedSettings.mode}</dd><dt>Enabled</dt><dd>{savedSettings.isEnabled ? 'Yes' : 'No'}</dd><dt>App ID</dt><dd>{savedSettings.appId || 'Not returned'}</dd></dl>}
+      {savedError && <p>{savedError}</p>}
     </section>}
-    {method === 'bank' && <section className="payment-method-setup-form" aria-labelledby="bank-merchant-title">
-      <h3 id="bank-merchant-title">Merchant bank setup</h3><p>These are the hospital beneficiary details intended for bank transfer and net banking instructions.</p>
-      <form onSubmit={notReady}><div className="payment-api-grid">
-        <Field title="Account holder name"><input required maxLength={150} /></Field>
-        <Field title="Bank name"><input required maxLength={150} /></Field>
-        <Field title="Account number"><input required inputMode="numeric" autoComplete="off" /></Field>
-        <Field title="IFSC code"><input required maxLength={11} autoCapitalize="characters" /></Field>
-        <Field title="Branch (optional)"><input maxLength={150} /></Field>
-        <Field title="Bank proof (cancelled cheque or passbook, PDF/JPG/PNG)"><input type="file" accept="application/pdf,image/png,image/jpeg" onChange={event => setBankProof(event.target.files?.[0] ?? null)} /></Field>
-      </div><p>{bankProof ? `Selected: ${bankProof.name}` : 'Upload supporting bank proof.'}</p>
-      <button type="submit" disabled={!canEdit || request.busy}>Upload bank details</button></form>
-    </section>}
-    {method === 'card' && <details open className="payment-method-setup-form"><summary>Card gateway credentials</summary>
-      <p>Load the saved Razorpay credentials before editing. Leave secret fields empty to retain existing credentials.</p>
+    {<details open className="payment-method-setup-form"><summary>Cashfree merchant configuration</summary>
+      <p>Load the saved Cashfree credentials before editing. Leave secret fields empty to retain existing credentials.</p>
       <button type="button" onClick={load} disabled={request.busy}>Load merchant settings</button>
       <button type="button" onClick={loadCredentials} disabled={request.busy}>Load credential status</button>
     <form onSubmit={event => { event.preventDefault(); request.run(async () => {
+      if (!canEdit || !confirmedSettings) throw new Error('Confirm the merchant details before saving.');
       const body = merchantSettingsBody(form);
-      try { return await (cms ? api.saveCmsMerchantSettings(body) : api.saveHospitalMerchantSettings(body)); }
-      finally { setForm(current => ({ ...current, keySecret: '', webhookSecret: '' })); }
+      try {
+        const response = await (cms ? api.saveCmsMerchantSettings(body) : api.saveHospitalMerchantSettings(body));
+        const value = unwrapPaymentData(response);
+        if (value?.success === false || value?.isSuccess === false) throw new Error(value.message || 'Merchant settings were not saved.');
+        setConfirmedSettings(false);
+        const verified = await refreshSavedSettings(body);
+        return { message: verified ? 'Merchant settings saved and confirmed.' : 'Save accepted; reload confirmation is pending.' };
+      }
+      finally { setForm(current => ({ ...current, secretKey: '' })); }
     }); }}>
       <fieldset disabled={!canEdit || request.busy}>
         <div className="payment-api-grid">
           <Field title="Merchant name"><input name="merchantName" value={form.merchantName} onChange={change} maxLength={150} required /></Field>
-          <Mode value={form.mode} onChange={event => setForm(current => ({ ...current, mode: event.target.value, keyId: '', keySecret: '', webhookSecret: '' }))} />
+          <Mode value={form.mode} onChange={event => { setConfirmedSettings(false); setForm(current => ({ ...current, mode: event.target.value, appId: '', secretKey: '' })); }} />
           <Field title="Credential reference (optional)"><input name="credentialReference" value={form.credentialReference} onChange={change} maxLength={200} /></Field>
-          <Field title="Razorpay Key ID"><input name="keyId" value={form.keyId} onChange={change} maxLength={200} autoComplete="off" /></Field>
-          <Field title="Razorpay Key Secret"><input name="keySecret" type="password" value={form.keySecret} onChange={change} autoComplete="new-password" /></Field>
-          <Field title="Webhook Secret"><input name="webhookSecret" type="password" value={form.webhookSecret} onChange={change} autoComplete="new-password" /></Field>
+          <Field title="Cashfree App ID"><input name="appId" value={form.appId} onChange={change} maxLength={200} autoComplete="off" /></Field>
+          <Field title="Cashfree Secret Key"><input name="secretKey" type="password" value={form.secretKey} onChange={change} autoComplete="new-password" /></Field>
         </div>
         <label className="payment-api-check"><input type="checkbox" name="isEnabled" checked={form.isEnabled} onChange={change} />Enable this merchant mode</label>
-        <button type="button" disabled={!canEdit || request.busy} onClick={create}>Create merchant settings</button>
-        <button type="submit" disabled={!loaded}>Save merchant settings</button>
+        <label className="payment-api-check"><input type="checkbox" checked={confirmedSettings} onChange={event => setConfirmedSettings(event.target.checked)} />I confirm these merchant payment details</label>
+        <button type="button" disabled={!canEdit || request.busy || !confirmedSettings} onClick={create}>Create merchant settings</button>
+        <button type="submit" disabled={!loaded || !confirmedSettings}>Save merchant settings</button>
       </fieldset>
+    </form>
+    <form onSubmit={event => { event.preventDefault(); request.run(() => api.testMerchantConnection(cms, { mode: form.mode, credentialId: Number(positiveRecordId(connection.credentialId, 'Credential ID')), orderId: connection.orderId.trim() })); }}>
+      <h3>Verify saved credentials</h3><p>Test an existing Cashfree order in the selected {form.mode} environment.</p>
+      <div className="payment-api-grid"><RecordId title="Credential ID" value={connection.credentialId} onChange={event => setConnection(current => ({ ...current, credentialId: event.target.value }))} /><Field title="Cashfree order ID"><input required value={connection.orderId} onChange={event => setConnection(current => ({ ...current, orderId: event.target.value }))} /></Field></div>
+      <button disabled={!canEdit || request.busy} type="submit">Test connection</button>
     </form>
     <button type="button" disabled={!canEdit || !loaded || request.busy} onClick={remove}>Delete merchant settings</button>
     </details>}
-    {requestError && <p role="alert">{requestError}</p>}
     <RequestStatus request={request} />
   </>;
 }
@@ -194,7 +218,7 @@ function Onboarding({ cms, canEdit }) {
           <Field title="Review merchant"><select value={target} onChange={event => { setTarget(event.target.value); setConfirmed(false); }}><option value="hospital">Hospital</option><option value="cms">CMS Owner</option></select></Field>
           {target === 'hospital' && <RecordId title="Hospital ID" value={hospitalId} onChange={event => { setHospitalId(event.target.value); setConfirmed(false); }} />}
           <Field title="Review result"><select value={review.status} onChange={event => { setReview(current => ({ ...current, status: event.target.value })); setConfirmed(false); }}><option>Approved</option><option>Rejected</option><option>Pending</option><option>ReviewRequired</option></select></Field>
-          <Field title="Razorpay merchant account ID"><input value={review.providerMerchantAccountId} onChange={event => setReview(current => ({ ...current, providerMerchantAccountId: event.target.value }))} /></Field>
+          <Field title="Cashfree merchant account ID"><input value={review.providerMerchantAccountId} onChange={event => setReview(current => ({ ...current, providerMerchantAccountId: event.target.value }))} /></Field>
           <Field title="Review notes"><textarea value={review.notes} onChange={event => setReview(current => ({ ...current, notes: event.target.value }))} /></Field>
         </div>
         <label className="payment-api-check"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} required />Confirm this merchant review result</label>
@@ -265,6 +289,8 @@ function SettlementsAndReports({ cms, canEdit, initialOpen = false }) {
   const request = useRequest();
   const [filters, setFilters] = useState({ from: '', to: '', mode: 'Test' });
   const [rows, setRows] = useState([]);
+  const [settlementPage, setSettlementPage] = useState(1);
+  const [settlementId, setSettlementId] = useState('');
   const [imported, setImported] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const submittedImports = useRef(new Set());
@@ -309,9 +335,10 @@ function SettlementsAndReports({ cms, canEdit, initialOpen = false }) {
         setTimeout(() => URL.revokeObjectURL(url), 1000);
         return { message: 'Hospital payment report downloaded.' };
       })}>Export hospital payment report (CSV)</button>}
-      {!initialOpen && <button type="button" disabled={!canEdit || request.busy || (cms && filters.mode === 'All')} onClick={() => request.run(() => cms ? api.syncCmsSettlements(paymentDateQuery(filters)) : api.syncHospitalSettlements(paymentDateQuery(filters, false)))}>Sync settlement payouts</button>}
+      {<button type="button" disabled={!canEdit || request.busy || (cms && filters.mode !== 'Live')} onClick={() => request.run(() => cms ? api.syncCmsSettlements(paymentDateQuery(filters)) : api.syncHospitalSettlements(paymentDateQuery(filters, false)))}>Sync settlement payouts</button>}
     </div>
-    {!initialOpen && <><p className="payment-api-muted">Hospital payout sync uses the saved merchant mode. CMS payout sync requires Test or Live. Report dates include the full selected days.</p>
+    <section className="payment-workspace-card"><h3>Settlement records</h3><div className="payment-api-grid"><Field title="Settlement page"><input type="number" min="1" value={settlementPage} onChange={event => setSettlementPage(Math.max(1, Number(event.target.value)))} /></Field><RecordId title="Settlement record ID" value={settlementId} onChange={event => setSettlementId(event.target.value)} required={false} /></div><div className="payment-api-actions"><button disabled={request.busy} onClick={() => request.run(() => (cms ? api.fetchCmsSettlements : api.fetchHospitalReconciliationSettlements)({ ...(filters.mode === 'All' ? {} : { mode: filters.mode }), page: settlementPage, pageSize: 25 }))}>Load settlement records</button><button disabled={!canEdit || request.busy || !settlementId} onClick={() => request.run(() => (cms ? api.reconcileCmsSettlement : api.reconcileHospitalSettlement)(positiveRecordId(settlementId, 'Settlement record ID')))}>Compare Cashfree settlement evidence</button></div></section>
+    {!initialOpen && !cms && <><p className="payment-api-muted">Hospital payout sync uses the saved merchant mode. CMS payout sync requires Live mode. Report dates include the full selected days.</p>
     <button type="button" onClick={template}>Download settlement import template</button>
     <form onSubmit={event => { event.preventDefault(); request.run(async () => {
       if (!confirmed) throw new Error('Confirm the settlement rows before importing.');
@@ -323,10 +350,10 @@ function SettlementsAndReports({ cms, canEdit, initialOpen = false }) {
       setImported(true);
       return cms ? api.reconcileCmsSettlements(validated) : api.reconcileHospitalSettlements(validated);
     }); }}><fieldset disabled={!canEdit || request.busy}>
-      <div className="payment-api-grid"><Field title="Settlement rows (CSV or XLSX)"><input type="file" accept=".csv,.xlsx" onChange={readFile} /></Field></div>
+      <div className="payment-api-grid"><Field title="Settlement rows (CSV or XLSX)"><input disabled={cms} type="file" accept=".csv,.xlsx" onChange={readFile} /></Field></div>
       <p>{rows.length} validated rows</p>
       <label className="payment-api-check"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} required />Confirm these settlement rows for reconciliation</label>
-      <button type="submit" disabled={!rows.length || imported}>Import and reconcile settlements</button>
+      <button type="submit" disabled={cms || !rows.length || imported}>Import and reconcile settlements</button>
     </fieldset></form>
     </>}
     <RequestStatus request={request} />
@@ -340,9 +367,11 @@ function HospitalPaymentTools({ canEdit }) {
   const [amount, setAmount] = useState('');
   const [token, setToken] = useState('');
   const [confirmed, setConfirmed] = useState(false);
+  const keys = useRef({});
+  const collectionKey = kind => { const fingerprint = kind + ':' + billingId + ':' + amount; return keys.current[fingerprint] ||= crypto.randomUUID(); };
   const amountValue = () => paymentAmount(amount);
   const billingRecordId = () => Number(positiveRecordId(billingId, 'Billing ID'));
-  return <details><summary>QR codes, payment links, and public status</summary>
+  return <details open><summary>QR codes, payment links, and public status</summary>
     <p>Create a bill specific QR request using the entered amount, or a payment link from the saved bill. Payment links can be revoked; public tokens only retrieve payment details and status.</p>
     <div className="payment-api-grid">
       <RecordId title="Billing ID" value={billingId} onChange={event => { setBillingId(event.target.value); setConfirmed(false); }} />
@@ -350,13 +379,17 @@ function HospitalPaymentTools({ canEdit }) {
     </div>
     <label className="payment-api-check"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Confirm bill and amount before creating a payment request</label>
     <div className="payment-api-actions">
-      <button type="button" disabled={!canEdit || request.busy} onClick={() => request.run(async () => { if (!confirmed) throw new Error('Confirm the bill and amount first.'); return api.createHospitalQr({ billingId: billingRecordId(), amount: amountValue() }); })}>Create Razorpay QR</button>
-      <button type="button" disabled={!canEdit || request.busy} onClick={() => request.run(async () => { if (!confirmed) throw new Error('Confirm the bill and amount first.'); return api.createHospitalPaymentLink({ billingId: billingRecordId() }); })}>Create payment link</button>
+      <button type="button" disabled={!canEdit || request.busy} onClick={() => request.run(async () => { if (!confirmed) throw new Error('Confirm the bill and amount first.'); return api.createHospitalQr({ billingId: billingRecordId(), amount: amountValue(), idempotencyKey: collectionKey('qr'), desktopBrowser: navigator.userAgent, desktopOs: navigator.platform }); })}>Create Cashfree QR</button>
+      <button type="button" disabled={!canEdit || request.busy} onClick={() => request.run(async () => { if (!confirmed) throw new Error('Confirm the bill and amount first.'); return api.createHospitalPaymentLink({ billingId: billingRecordId(), amount: amountValue(), idempotencyKey: collectionKey('link') }); })}>Create payment link</button>
     </div>
-    <div className="payment-api-grid"><RecordId title="QR ID or payment link ID" value={recordId} onChange={event => setRecordId(event.target.value)} /></div>
+    <div className="payment-api-grid"><RecordId title="QR ID, local order ID or payment link ID" value={recordId} onChange={event => setRecordId(event.target.value)} /></div>
     <div className="payment-api-actions">
-      <button type="button" disabled={request.busy} onClick={() => request.run(() => api.fetchHospitalQr(positiveRecordId(recordId, 'QR ID')))}>Get QR status</button>
-      <button type="button" disabled={!canEdit || request.busy || !window.confirm} onClick={() => request.run(async () => { if (!window.confirm('Revoke this payment link?')) throw new Error('Revocation cancelled.'); return api.revokeHospitalPaymentLink(positiveRecordId(recordId, 'Payment link ID')); })}>Revoke payment link</button>
+      <button type="button" disabled={request.busy} onClick={() => request.run(() => api.fetchHospitalQr(positiveRecordId(recordId, 'QR ID')))}>Get historical QR details</button>
+      <button type="button" disabled={request.busy || !recordId} onClick={() => request.run(() => api.fetchHospitalQrOrder(positiveRecordId(recordId, 'Local order ID')))}>Check QR order status</button>
+      <button type="button" disabled={!canEdit || request.busy || !recordId} onClick={() => request.run(() => api.reconcileHospitalQrOrder(positiveRecordId(recordId, 'Local order ID')))}>Reconcile QR payment</button>
+      <button type="button" disabled={request.busy || !recordId} onClick={() => request.run(() => api.fetchHospitalPaymentLink(positiveRecordId(recordId, 'Payment link ID')))}>View payment link</button>
+      <button type="button" disabled={!canEdit || request.busy || !recordId} onClick={() => request.run(() => api.reconcileHospitalPaymentLink(positiveRecordId(recordId, 'Payment link ID')))}>Reconcile payment link</button>
+      <button type="button" disabled={!canEdit || request.busy} onClick={() => request.run(async () => { if (!window.confirm('Revoke this payment link?')) throw new Error('Revocation cancelled.'); return api.revokeHospitalPaymentLink(positiveRecordId(recordId, 'Payment link ID')); })}>Revoke payment link</button>
     </div>
     <div className="payment-api-grid"><Field title="Public payment token"><input value={token} onChange={event => setToken(event.target.value)} required /></Field></div>
     <div className="payment-api-actions">
@@ -374,23 +407,21 @@ function HospitalReconciliation({ canEdit }) {
   const [paymentType, setPaymentType] = useState('Order');
   const [token, setToken] = useState('');
   const [confirmed, setConfirmed] = useState(false);
-  return <details><summary>Settlement reconciliation and payment recovery</summary>
-    <p>Review reconciliation status and payment evidence. Recovery checks Razorpay before recording any verified payment.</p>
+  return <details open><summary>Settlement reconciliation and payment recovery</summary>
+    <p>Review reconciliation status and payment evidence. Recovery checks Cashfree before recording any verified payment.</p>
     <div className="payment-api-actions">
       <button type="button" disabled={request.busy} onClick={() => request.run(api.fetchHospitalRecoverySummary)}>Load recovery summary</button>
       <button type="button" disabled={request.busy} onClick={() => request.run(api.fetchHospitalReconciliationSummary)}>Load reconciliation summary</button>
       <button type="button" disabled={request.busy} onClick={() => request.run(() => api.fetchHospitalReconciliationHistory(50))}>Load recent recovery history</button>
       <button type="button" disabled={request.busy} onClick={() => request.run(api.fetchHospitalReconciliationCandidates)}>Load recovery candidates</button>
-      <button type="button" disabled={!canEdit || request.busy || !window.confirm} onClick={() => request.run(async () => { if (!window.confirm('Discover eligible payments and attempt gateway-verified recovery?')) throw new Error('Recovery cancelled.'); return api.runHospitalDiscoveredReconciliation(); })}>Run discovered recovery batch</button>
+      <button type="button" disabled={!canEdit || request.busy} onClick={() => request.run(async () => { if (!window.confirm('Discover eligible payments and attempt gateway-verified recovery?')) throw new Error('Recovery cancelled.'); return api.runHospitalDiscoveredReconciliation(); })}>Run discovered recovery batch</button>
     </div>
     <div className="payment-api-grid">
-      <Field title="Settlement status (optional)"><select value={token} onChange={event => setToken(event.target.value)}><option value="">All statuses</option><option>Pending</option><option>Matched</option><option>ReviewRequired</option></select></Field>
+      <Field title="Settlement mode"><select value={token} onChange={event => setToken(event.target.value)}><option value="">All statuses</option><option>Test</option><option>Live</option></select></Field>
     </div>
-    <button type="button" disabled={request.busy} onClick={() => request.run(() => api.fetchHospitalReconciliationSettlements(token ? { status: token } : {}))}>List settlements</button>
+    <button type="button" disabled={request.busy} onClick={() => request.run(() => api.fetchHospitalReconciliationSettlements(token ? { mode: token } : {}))}>List settlements</button>
     <div className="payment-api-grid"><RecordId title="Settlement ID" value={settlementId} onChange={event => { setSettlementId(event.target.value); setConfirmed(false); }} /></div>
     <div className="payment-api-actions">
-      <button type="button" disabled={request.busy} onClick={() => request.run(() => api.fetchHospitalReconciliationSettlement(positiveRecordId(settlementId, 'Settlement ID')))}>View settlement details</button>
-      <button type="button" disabled={request.busy} onClick={() => request.run(() => api.fetchHospitalSettlementPayments(positiveRecordId(settlementId, 'Settlement ID')))}>View settlement payments</button>
     </div>
     <label className="payment-api-check"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />I reviewed this settlement and want to request gateway reconciliation</label>
     <button type="button" disabled={!canEdit || request.busy || !confirmed} onClick={() => request.run(async () => { const response = await api.reconcileHospitalSettlement(positiveRecordId(settlementId, 'Settlement ID')); setConfirmed(false); return response; })}>Reconcile this settlement</button>
@@ -398,7 +429,7 @@ function HospitalReconciliation({ canEdit }) {
       <div className="payment-api-grid"><Field title="Recovery record type"><select value={paymentType} onChange={event => setPaymentType(event.target.value)}><option>Order</option><option>QR</option></select></Field><RecordId title={paymentType === 'Order' ? 'Local order ID' : 'QR ID'} value={paymentId} onChange={event => setPaymentId(event.target.value)} /></div>
       <button type="submit" disabled={!canEdit || request.busy}>Recover one payment after gateway verification</button>
     </form>
-    <form onSubmit={event => { event.preventDefault(); request.run(() => api.runHospitalPaymentReconciliationBatch([{ paymentType, ...(paymentType === 'Order' ? { localOrderId: positiveRecordId(paymentId, 'Local order ID') } : { qrId: positiveRecordId(paymentId, 'QR ID') }) }])); }}>
+    <form onSubmit={event => { event.preventDefault(); request.run(() => api.runHospitalPaymentReconciliationBatch([{ paymentType, ...(paymentType === 'Order' ? { localOrderId: positiveRecordId(paymentId, 'Local order ID') } : { orderId: positiveRecordId(paymentId, 'Local order ID') }) }])); }}>
       <button type="submit" disabled={!canEdit || request.busy}>Run batch recovery for this record</button>
     </form>
     <RequestStatus request={request} />
@@ -408,6 +439,8 @@ function HospitalReconciliation({ canEdit }) {
 function Disputes({ cms, canEdit }) {
   const request = useRequest();
   const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
+  const [action, setAction] = useState('Contest');
   const [mode, setMode] = useState('All');
   const [disputeId, setDisputeId] = useState('');
   const [file, setFile] = useState(null);
@@ -423,24 +456,27 @@ function Disputes({ cms, canEdit }) {
     const pending = submittedDisputes.current.has(event.target.value.trim());
     setDisputeId(event.target.value); setFile(null); setDocumentIds(''); setSummary(''); setEvidenceType(''); setAmount(''); setAcceptConfirmed(false); setSubmitted(pending); submitLock.current = pending;
   };
-  return <details><summary>Payment disputes and evidence</summary>
+  return <details open><summary>Payment disputes and evidence</summary>
     <div className="payment-api-grid">
       <Field title="Dispute status (optional)"><input value={status} onChange={event => setStatus(event.target.value)} /></Field>
       {cms && <Mode all value={mode} onChange={event => setMode(event.target.value)} />}
     </div>
     <button type="button" disabled={request.busy} onClick={() => request.run(() => {
-      const query = { ...(status.trim() ? { status: status.trim() } : {}), ...(cms ? { mode } : {}) };
-      return cms ? api.fetchCmsDisputes(query) : api.fetchHospitalDisputes(query);
+      const query = { ...(status.trim() ? { status: status.trim() } : {}), ...(cms ? { mode } : {}), page, pageSize: 25 };
+      return cms ? api.fetchCmsDisputesPaged(query) : api.fetchHospitalDisputesPaged(query);
     })}>Load disputes</button>
+    <div className="payment-api-actions"><button disabled={request.busy || page <= 1} onClick={() => { setPage(current => current - 1); request.run(() => (cms ? api.fetchCmsDisputesPaged : api.fetchHospitalDisputesPaged)({ ...(cms ? { mode } : {}), ...(status.trim() ? { status: status.trim() } : {}), page: page - 1, pageSize: 25 })); }}>Previous page</button><span>Page {page}</span><button disabled={request.busy} onClick={() => { setPage(current => current + 1); request.run(() => (cms ? api.fetchCmsDisputesPaged : api.fetchHospitalDisputesPaged)({ ...(cms ? { mode } : {}), ...(status.trim() ? { status: status.trim() } : {}), page: page + 1, pageSize: 25 })); }}>Next page</button>{cms && <button disabled={request.busy} onClick={() => request.run(() => api.fetchCmsDisputeInbox({ mode, page, pageSize: 25 }))}>Load webhook inbox</button>}</div>
     <div className="payment-api-grid"><RecordId title="Dispute ID" value={disputeId} onChange={selectDispute} required={false} disabled={request.busy} /></div>
+    {cms && <section className="payment-workspace-card"><h3>Subscription dispute review</h3><p>Verify the original payment and compare the latest dispute evidence before reviewing eligibility.</p><div className="payment-api-actions"><button disabled={!canEdit || request.busy || !disputeId} onClick={() => request.run(() => api.verifyCmsDisputePayment(positiveRecordId(disputeId, 'Dispute ID')))}>Verify original payment</button><button disabled={!canEdit || request.busy || !disputeId} onClick={() => request.run(() => api.reconcileCmsDispute(positiveRecordId(disputeId, 'Dispute ID')))}>Refresh from Cashfree</button></div><Field title="Dispute action"><select value={action} onChange={event => setAction(event.target.value)}><option>Contest</option><option>Accept</option></select></Field><button disabled={!canEdit || request.busy || !disputeId} onClick={() => request.run(() => api.validateCmsDisputeAction(positiveRecordId(disputeId, 'Dispute ID'), action))}>Check action eligibility</button><p className="payment-api-muted">Evidence submission, contest and acceptance remain unavailable for CMS disputes.</p></section>}
+    {!cms && <>
     <form onSubmit={event => { event.preventDefault(); request.run(async () => {
       const id = positiveRecordId(disputeId, 'Dispute ID');
-      const response = await (cms ? api.uploadCmsDisputeEvidence(id, file) : api.uploadHospitalDisputeEvidence(id, file));
+      const response = await (cms ? api.uploadCmsDisputeEvidence(id, file) : api.uploadHospitalDisputeEvidence(id, file, crypto.randomUUID()));
       const data = unwrapPaymentData(response);
-      const documentId = data?.documentId ?? data?.gatewayDocumentId ?? data?.razorpayDocumentId;
+      const documentId = data?.documentId ?? data?.gatewayDocumentId ?? data?.cashfreeDocumentId;
       if (documentId) setDocumentIds(current => [...new Set([...current.split(/[\s,]+/).filter(Boolean), String(documentId)])].join(', '));
       return response;
-    }); }}><fieldset disabled={!canEdit || request.busy || submitted}>
+    }); }}><fieldset disabled={cms || !canEdit || request.busy || submitted}>
       <Field title="Evidence document (PDF, JPG or PNG)"><input key={disputeId} type="file" accept="application/pdf,image/jpeg,image/png" onChange={event => setFile(event.target.files?.[0] ?? null)} required /></Field>
       <button type="submit">Upload dispute evidence</button>
     </fieldset></form>
@@ -451,8 +487,8 @@ function Disputes({ cms, canEdit }) {
       const body = { summary: summary.trim(), evidenceType: evidenceType.trim() || null, documentIds: documentIds.split(/[\s,]+/).filter(Boolean), ...(amount ? { amount: paymentAmount(amount) } : {}) };
       submitLock.current = true; setSubmitted(true);
       submittedDisputes.current.add(id);
-      return cms ? api.contestCmsDispute(id, body) : api.contestHospitalDispute(id, body);
-    }); }}><fieldset disabled={!canEdit || request.busy || submitted}>
+      return cms ? api.contestCmsDispute(id, body) : api.contestHospitalDispute(id, body, crypto.randomUUID());
+    }); }}><fieldset disabled={cms || !canEdit || request.busy || submitted}>
       <div className="payment-api-grid">
         <Field title="Evidence summary"><textarea value={summary} onChange={event => setSummary(event.target.value)} required /></Field>
         <Field title="Evidence type (optional)"><input value={evidenceType} onChange={event => setEvidenceType(event.target.value)} /></Field>
@@ -467,11 +503,12 @@ function Disputes({ cms, canEdit }) {
       if (submitLock.current) throw new Error('This dispute action was already submitted. Refresh disputes to check the result.');
       submitLock.current = true; setSubmitted(true);
       submittedDisputes.current.add(id);
-      return cms ? api.acceptCmsDispute(id) : api.acceptHospitalDispute(id);
-    }); }}><fieldset disabled={!canEdit || request.busy || submitted}>
+      return cms ? api.acceptCmsDispute(id) : api.acceptHospitalDispute(id, crypto.randomUUID());
+    }); }}><fieldset disabled={cms || !canEdit || request.busy || submitted}>
       <label className="payment-api-check"><input type="checkbox" checked={acceptConfirmed} onChange={event => setAcceptConfirmed(event.target.checked)} required />I accept dispute {disputeId || '—'} and understand this action cannot be undone</label>
       <button type="submit">Accept dispute</button>
     </fieldset></form>
+    </>}
     {submitted && <p role="status">Dispute action submitted. Load disputes to check the saved result before any further action.</p>}
     <RequestStatus request={request} />
   </details>;
@@ -479,18 +516,19 @@ function Disputes({ cms, canEdit }) {
 
 export default function PaymentAdministration({ scope = 'hospital', canEdit = false, initialSection }) {
   const cms = scope === 'cms';
+  const [section, setSection] = useState(['reports', 'collections', 'recovery', 'disputes', 'operations'].includes(initialSection) ? initialSection : 'merchant');
   return <section className="payment-api-panel" aria-label={cms ? 'CMS payment administration' : 'Hospital payment administration'}>
-    <h2>{cms ? 'CMS payment settings' : 'Payment methods and merchant details'}</h2>
-    <p>{cms ? 'Load and update the saved Razorpay merchant configuration.' : 'Manage merchant payment settings here. Payment history is available on its own tab.'}</p>
+    <h2>{cms ? 'CMS subscription payments' : 'Payment methods and merchant details'}</h2>
+    <p>{cms ? 'Paste your Cashfree App ID and Secret Key in Cashfree merchant configuration below to collect subscription payments. Choose Test mode for sandbox credentials.' : 'Manage merchant payment settings here. Payment history is available on its own tab.'}</p>
     {!canEdit && <p>You have view-only access. Payment changes require the appropriate account permissions.</p>}
-    <MerchantSettings cms={cms} canEdit={canEdit} />
-    <Onboarding cms={cms} canEdit={canEdit} />
-    <Refunds cms={cms} canEdit={canEdit} />
-    <SettlementsAndReports cms={cms} canEdit={canEdit} initialOpen={initialSection === 'reports'} />
-    {!cms && <>
-      <HospitalPaymentTools canEdit={canEdit} />
-      <HospitalReconciliation canEdit={canEdit} />
-    </>}
-    <Disputes cms={cms} canEdit={canEdit} />
+    <nav className="payment-workspace-tabs" aria-label="Payment sections">{[['merchant', 'Merchant settings'], ...(!cms ? [['collections', 'Collect payments']] : []), ['reports', 'Revenue & settlements'], ...(!cms ? [['recovery', 'Payment recovery']] : []), ['disputes', 'Disputes'], ['operations', 'More operations']].map(([key, title]) => <button type="button" key={key} aria-pressed={section === key} onClick={() => setSection(key)}>{title}</button>)}</nav>
+    <div className="payment-workspace-content">
+      <div hidden={section !== 'merchant'}><MerchantSettings cms={cms} canEdit={canEdit} /><Onboarding cms={cms} canEdit={canEdit} /></div>
+      <div hidden={section !== 'reports'}><SettlementsAndReports cms={cms} canEdit={canEdit} initialOpen /></div>
+      <div hidden={section !== 'disputes'}><Disputes cms={cms} canEdit={canEdit} /></div>
+      {!cms && <><div hidden={section !== 'collections'}><HospitalPaymentTools canEdit={canEdit} /></div><div hidden={section !== 'recovery'}><HospitalReconciliation canEdit={canEdit} /><Refunds cms={cms} canEdit={canEdit} /></div></>}
+      {cms && section === 'operations' && <Refunds cms={cms} canEdit={canEdit} />}
+      <div hidden={section !== 'operations'}><PaymentOperations cms={cms} canEdit={canEdit} /></div>
+    </div>
   </section>;
 }

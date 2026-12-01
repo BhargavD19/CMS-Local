@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import Header from "../../../components/superadmin/Header";
 import PasswordField from "../../../components/PasswordField";
-import PaymentAdministration from '../../../components/payments/PaymentAdministration';
 import {
   fetchSettings,
   updateEmailSettings,
@@ -316,7 +316,7 @@ function Settings() {
           </button>
         </div>
       </form>
-      {activeSection === 'payment' && <PaymentAdministration scope="cms" canEdit />}
+      <p>CMS merchant details are managed in <Link to="/superadmin/subscriptions?tab=payments">Subscriptions → CMS subscription payments</Link>.</p>
     </>
   );
 }

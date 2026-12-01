@@ -1,4 +1,4 @@
-import { apiUrl, cacheGlobalSettings } from "../../config/api";
+import { apiUrl, cacheGlobalSettings, getApiSessionToken } from "../../config/api";
 import {
   getRevenueBreakdown as getSharedRevenueBreakdown,
   getRevenueTotals as getSharedRevenueTotals,
@@ -12,7 +12,7 @@ export const SUPER_ADMIN_API = {
   admins: "admins",
   clinics: "Clinics",
   notifications: "notifications",
-  staffNotifications: "Notification",
+  staffNotifications: "notifications",
   notificationSend: "notifications/send",
   notificationStats: "notifications/stats",
   auditLogs: "AuditLogs",
@@ -20,8 +20,6 @@ export const SUPER_ADMIN_API = {
   dashboardSummary: "SuperAdminReports/summary",
   dashboardSummaryCompat: "SuperAdmin/summary",
   dashboardSummaryLegacy: "dashboard/summary",
-  revenueOverview: "dashboard/revenue-overview",
-  activities: "dashboard/activities",
   dailyAppointmentsReport: "Report/daily-appointments",
   revenueReport: "Report/revenue",
   doctorWiseReport: "Report/doctor-wise",
@@ -34,8 +32,6 @@ export const SUPER_ADMIN_API = {
   reportsPlanDistribution: "SuperAdminReports/plan-distribution",
   dashboardRevenueReport: "Dashboard/reports/revenue",
   reportsRevenueTrend: "SuperAdminReports/revenue-trend",
-  reportsTopClinics: "SuperAdminReports/top-clinics",
-  reportsUserActivity: "SuperAdminReports/user-activity",
   reportsRevenue: "reports/revenue",
   reportsActivity: "reports/activity",
   revenue: "revenue",
@@ -710,20 +706,7 @@ const getValidationMessage = (payload) => {
   return "";
 };
 
-const getModuleAuthToken = () => {
-  const path = String(window.location?.pathname || "").toLowerCase();
-  const keys = path.startsWith("/lab")
-    ? ["labToken", "token", "adminToken", "superAdminToken"]
-    : path.startsWith("/doctor")
-      ? ["doctorToken", "token", "adminToken", "superAdminToken"]
-      : path.startsWith("/nurse")
-        ? ["nurseToken", "token", "adminToken", "superAdminToken"]
-        : path.startsWith("/reception")
-          ? ["receptionistToken", "receptionToken", "token", "adminToken", "superAdminToken"]
-          : ["token", "adminToken", "superAdminToken", "labToken", "doctorToken", "nurseToken", "receptionistToken", "receptionToken"];
-
-  return keys.map((key) => localStorage.getItem(key)).find(Boolean) || "";
-};
+const getModuleAuthToken = () => getApiSessionToken();
 
 const isStaffNotificationContext = () => {
   const path = String(window.location?.pathname || "").toLowerCase();
@@ -741,7 +724,6 @@ const getAuthenticatedHeaders = () => {
 };
 
 const pendingSuperAdminGetRequests = new Map();
-const SUPER_ADMIN_GET_DEDUPE_MS = 1500;
 
 export const superAdminRequest = async (path, options = {}) => {
   const { body, headers, ...rest } = options;
@@ -753,7 +735,7 @@ export const superAdminRequest = async (path, options = {}) => {
     ["roles", "admins", "notifications", "notifications/stats", "SuperAdmin/dashboard", "dashboard"].some(
       (key) => String(path).toLowerCase().startsWith(key.toLowerCase())
     );
-  const dedupeKey = shouldDedupe ? `${method}:${path}` : "";
+  const dedupeKey = shouldDedupe ? JSON.stringify([method, path, getModuleAuthToken()]) : "";
   if (dedupeKey && pendingSuperAdminGetRequests.has(dedupeKey)) {
     return pendingSuperAdminGetRequests.get(dedupeKey);
   }
@@ -784,11 +766,12 @@ export const superAdminRequest = async (path, options = {}) => {
 
   if (dedupeKey) {
     pendingSuperAdminGetRequests.set(dedupeKey, request);
-    window.setTimeout(() => {
+    const cleanup = () => {
       if (pendingSuperAdminGetRequests.get(dedupeKey) === request) {
         pendingSuperAdminGetRequests.delete(dedupeKey);
       }
-    }, SUPER_ADMIN_GET_DEDUPE_MS);
+    };
+    request.then(cleanup, cleanup);
   }
 
   return request;
@@ -2226,10 +2209,22 @@ export const fetchClinics = async () =>
 export const fetchClinic = async (id) =>
   rememberClinicForVisibility(await superAdminRequest(`${SUPER_ADMIN_API.clinics}/${id}`));
 
+const clinicRequestBody = (clinic) => {
+  const source = { ...(clinic.raw || {}), ...clinic };
+  return {
+    clinicName: pick(source, ["clinicName", "ClinicName", "name", "Name"], ""),
+    email: pick(source, ["email", "Email", "clinicEmail"], ""),
+    phoneNumber: pick(source, ["phoneNumber", "PhoneNumber", "contactNumber", "phone"], ""),
+    address: pick(source, ["address", "Address"], ""),
+    ...Object.fromEntries(["location", "city", "district", "state", "country", "postalCode"].map(key => [key, pick(source, [key, key[0].toUpperCase() + key.slice(1)], "")])),
+    isActive: typeof source.isActive === "boolean" ? source.isActive : normalizeStatus(pick(source, ["status", "Status", "IsActive"], "Active")) === "Active",
+  };
+};
+
 export const saveClinic = async (clinic, id) => {
   const result = await superAdminRequest(id ? `${SUPER_ADMIN_API.clinics}/${id}` : SUPER_ADMIN_API.clinics, {
     method: id ? "PUT" : "POST",
-    body: clinic,
+    body: clinicRequestBody(clinic),
   });
   const normalizedResult = rememberClinicForVisibility({ ...clinic, ...(result && typeof result === "object" ? result : {}), id });
   recordSuperAdminActivity(
@@ -2241,18 +2236,16 @@ export const saveClinic = async (clinic, id) => {
 };
 
 export const deleteClinic = async (id) => {
-  const result = await superAdminRequest(`${SUPER_ADMIN_API.clinics}/${id}`, { method: "DELETE" });
-  forgetClinicForVisibility(id);
-  recordSuperAdminActivity("Deleted clinic", "Clinics", `Clinic ID ${id}`);
-  return result;
+  throw new Error("The backend does not support deleting clinics. Set the clinic to Inactive instead.");
 };
 
 export const updateClinicStatus = async (id, status) => {
-  const result = await superAdminRequest(`${SUPER_ADMIN_API.clinics}/${id}/status`, {
-    method: "PATCH",
-    body: { status },
+  const clinic = await fetchClinic(id);
+  const result = await superAdminRequest(`${SUPER_ADMIN_API.clinics}/${id}`, {
+    method: "PUT",
+    body: { ...clinicRequestBody(clinic), isActive: status === "Active" },
   });
-  rememberClinicForVisibility({ ...(result && typeof result === "object" ? result : {}), id, status, isActive: status === "Active" });
+  rememberClinicForVisibility({ ...clinic.raw, ...clinic, id, status, isActive: status === "Active" });
   recordSuperAdminActivity("Updated clinic status", "Clinics", `Clinic ID ${id} marked ${status}`);
   return result;
 };
@@ -2503,13 +2496,12 @@ export const createNotification = async (notification) => {
   const payload = buildNotificationPayload(notification);
   const isSendAction = status.toLowerCase() === "sent";
   const createdAt = new Date().toISOString();
-  const result = await superAdminRequest(
-    isSendAction ? SUPER_ADMIN_API.notificationSend : SUPER_ADMIN_API.notifications,
-    {
+  const result = isSendAction ? await superAdminRequest(
+    SUPER_ADMIN_API.notificationSend, {
       method: "POST",
       body: payload,
     }
-  );
+  ) : null;
   const resultObject = asObject(result);
   const savedNotification = normalizeNotification({
     ...resultObject,
@@ -2537,8 +2529,7 @@ export const markNotificationRead = async (id) => {
       ? SUPER_ADMIN_API.staffNotifications
       : SUPER_ADMIN_API.notifications;
     const result = await superAdminRequest(`${endpoint}/${id}/read`, {
-      method: "PUT",
-      body: { status: "Read", isRead: true },
+      method: "PATCH",
     });
     return result;
   } catch (error) {
@@ -3456,8 +3447,8 @@ export const fetchDashboardData = async () => {
     superAdminRequest(SUPER_ADMIN_API.reportsBranchCount),
     superAdminRequest(SUPER_ADMIN_API.reportsAdminCount),
     superAdminRequest(SUPER_ADMIN_API.reportsPlanDistribution),
-    superAdminRequest(SUPER_ADMIN_API.reportsTopClinics),
-    superAdminRequest(SUPER_ADMIN_API.reportsUserActivity),
+    superAdminRequest(SUPER_ADMIN_API.reportsClinicRevenue),
+    superAdminRequest(SUPER_ADMIN_API.reportsActivity),
     superAdminRequest(SUPER_ADMIN_API.auditLogs),
     superAdminRequest(SUPER_ADMIN_API.loginHistory),
     superAdminRequest(SUPER_ADMIN_API.clinics),
@@ -3685,8 +3676,8 @@ export const fetchReports = async () => {
     superAdminRequest(SUPER_ADMIN_API.reportsSummary),
     superAdminRequest(SUPER_ADMIN_API.reportsClinicRevenue),
     superAdminRequest(SUPER_ADMIN_API.reportsRevenueTrend),
-    superAdminRequest(SUPER_ADMIN_API.reportsTopClinics),
-    superAdminRequest(SUPER_ADMIN_API.reportsUserActivity),
+    superAdminRequest(SUPER_ADMIN_API.reportsClinicRevenue),
+    superAdminRequest(SUPER_ADMIN_API.reportsActivity),
     superAdminRequest(SUPER_ADMIN_API.clinics),
     superAdminRequest(SUPER_ADMIN_API.admins),
     superAdminRequest(SUPER_ADMIN_API.users),
