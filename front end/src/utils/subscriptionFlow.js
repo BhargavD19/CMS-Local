@@ -1,6 +1,6 @@
 import { API_ENDPOINTS, apiUrl, getApiSessionToken } from "../config/api";
 import { getStoredHospitalId } from "./branchApi.jsx";
-import { createCmsPaymentOrder, verifyCmsPayment, fetchCmsPaymentStatus } from './paymentApi';
+import { createCmsPaymentOrder, resumeCmsSubscriptionPayment, verifyCmsPayment, fetchCmsPaymentStatus } from './paymentApi';
 import { runVerifiedCheckout } from './paymentApi';
 export const CMS_MODULES=["Dashboard","Branches","Doctors","Receptionists","Nurses","Lab Technicians","Lab Files","Patients","Appointments","Schedule Settings","Roles & Permissions","User Management","Reports","Settings"].map((key)=>({key,label:key==="Branches"?"Branches / Clinics":key,monthlyPrice:{Dashboard:0,Branches:400,Doctors:700,Receptionists:450,Nurses:450,"Lab Technicians":500,"Lab Files":350,Patients:650,Appointments:600,"Schedule Settings":300,"Roles & Permissions":300,"User Management":450,Reports:800,Settings:250}[key]||0}));
 export const LAB_MODULE_KEYS=["Lab Technicians","Lab Files"];
@@ -66,14 +66,26 @@ export const fetchAdminSubscriptionAccount = async () => {
 };
 
 export const getAdminSubscriptionDestination = async candidate => {
+  // New Admins must finish clinic setup before entering plan checkout. Keep an
+  // intended plan return path only after the clinic exists.
+  if (!getStoredHospitalId()) {
+    sessionStorage.removeItem(SUBSCRIPTION_RETURN_PATH_KEY);
+    sessionStorage.removeItem("cmsSelectedSubscriptionPlan");
+    return "/clinic/setup";
+  }
   const returnPath = getSubscriptionReturnPath(candidate);
   sessionStorage.removeItem(SUBSCRIPTION_RETURN_PATH_KEY);
   if (returnPath) return returnPath;
   try {
-    const subscription = await fetchMySubscription();
-    return String(subscription?.status || "").toLowerCase() === "active" ? "/dashboard" : "/plans";
+    const subscription = await fetchMySubscription().catch((error) => {
+      if (error.status === 404) return null;
+      throw error;
+    });
+    if (String(subscription?.status || "").toLowerCase() === "active") return "/dashboard";
+    const history = await fetchSubscriptionHistory();
+    return subscription || history.length ? "/subscription" : "/plans";
   } catch (error) {
-    return [403, 404].includes(error.status) ? "/plans" : "/subscription";
+    return error.status === 403 ? "/plans" : "/subscription";
   }
 };
 const requestJson=async(path,options={})=>{const{body,headers,skipAuth=false,...rest}=options;const token=skipAuth?"":getAuthToken();const response=await fetch(apiUrl(path),{cache:"no-store",...rest,headers:{"Content-Type":"application/json","ngrok-skip-browser-warning":"true",...(token?{Authorization:"Bearer "+token}:{}),...headers},body:body!==undefined?JSON.stringify(body):undefined});const text=await response.text();let payload=null;if(text){try{payload=JSON.parse(text)}catch{payload=text}}if(!response.ok){const detail=payload?.message||payload?.title||payload?.error;const error=new Error(detail|| (response.status===403?"Access denied for /api/"+path+" (403). Sign in with the required account role.":"Request to /api/"+path+" failed with status "+response.status));error.status=response.status;error.endpoint=path;error.payload=payload;throw error;}return payload};
@@ -91,6 +103,7 @@ const unwrap = (value) => value?.data ?? value;
 const asBoolean = (value) => value === true || value === 1 || String(value).toLowerCase() === "true";
 const dateOnly = (value) => value ? String(value).slice(0, 10) : "";
 const optionalNumber = (value) => value == null || value === "" ? null : Number(value);
+const firstNonEmpty = (...values) => values.find((value) => value != null && String(value).trim() !== "") ?? "";
 
 export const normalizePlanBenefits = (value) => [...new Set((Array.isArray(value) ? value : String(value || "").split(/\r?\n/)).map(String).map(item => item.trim()).filter(Boolean))];
 const planConfiguration = (plan) => {
@@ -159,40 +172,87 @@ export const formatPurchasedModules = (record) =>
   [["CMS", record.includesCms], ["Lab", record.includesLab], ["Pharmacy", record.includesPharmacy]]
     .map(([label, enabled]) => label + ": " + (enabled == null ? "Unknown" : enabled ? "Yes" : "No")).join(" / ");
 export const normalizeClinicSubscription = (subscription = {}, plans = []) => {
-  const planId = subscription.subscriptionPlanId ?? subscription.SubscriptionPlanId ?? subscription.planId;
+  const current = subscription.currentSubscription ?? subscription.CurrentSubscription ?? {};
+  const record = current && typeof current === "object" ? { ...current, ...subscription } : subscription;
+  const purchase = record.purchase ?? record.Purchase ?? {};
+  const payment = record.payment ?? record.Payment ?? record.paymentDetails ?? record.PaymentDetails ?? {};
+  const purchasePayment = purchase.payment ?? purchase.Payment ?? {};
+  const planId = firstNonEmpty(record.subscriptionPlanId, record.SubscriptionPlanId, record.planId, record.PlanId);
   const catalogPlan = (Array.isArray(plans) ? plans : []).find((item) => String(item.id) === String(planId));
-  const embeddedPlan = subscription.plan || subscription.subscriptionPlan || subscription.SubscriptionPlan;
+  const embeddedPlan = record.plan || record.subscriptionPlan || record.SubscriptionPlan;
   const plan = normalizeSubscriptionPlan({ ...(catalogPlan?.raw || {}), ...(embeddedPlan || {}) });
-  const durationMonths = optionalNumber(subscription.durationMonths ?? subscription.DurationMonths ?? subscription.months ?? (embeddedPlan || catalogPlan ? plan.durationMonths : null));
-  const labValue = subscription.includesLab ?? subscription.IncludesLab ?? (embeddedPlan || catalogPlan ? plan.includesLab : null);
+  const durationMonths = optionalNumber(record.durationMonths ?? record.DurationMonths ?? record.months ?? (embeddedPlan || catalogPlan ? plan.durationMonths : null));
+  const labValue = record.includesLab ?? record.IncludesLab ?? (embeddedPlan || catalogPlan ? plan.includesLab : null);
   const includesLab = labValue == null ? null : asBoolean(labValue);
-  const startDate = dateOnly(subscription.startDate ?? subscription.StartDate ?? subscription.createdAt);
-  const amount = optionalNumber(subscription.amount ?? subscription.Amount ?? subscription.price ?? subscription.Price ?? (embeddedPlan || catalogPlan ? plan.price : null));
+  const startDate = dateOnly(record.startDate ?? record.StartDate ?? record.createdAt);
+  const amount = optionalNumber(record.amount ?? record.Amount ?? record.price ?? record.Price ?? (embeddedPlan || catalogPlan ? plan.price : null));
   return {
-    id: subscription.id ?? subscription.clinicSubscriptionId ?? subscription.ClinicSubscriptionId ?? subscription.hospitalId ?? subscription.HospitalId,
-    hospitalId: subscription.hospitalId ?? subscription.HospitalId ?? subscription.clinicId ?? subscription.ClinicId ?? "",
-    adminId: subscription.adminId ?? subscription.AdminId ?? "",
-    adminEmail: subscription.adminEmail ?? subscription.AdminEmail ?? subscription.email ?? "",
-    adminName: subscription.adminName ?? subscription.AdminName ?? subscription.admin?.name ?? subscription.name ?? "",
-    clinicName: subscription.clinicName ?? subscription.ClinicName ?? subscription.hospitalName ?? subscription.HospitalName ?? "",
+    ...subscription,
+    id: firstNonEmpty(record.id, record.clinicSubscriptionId, record.ClinicSubscriptionId, record.subscriptionId, record.SubscriptionId, record.hospitalId, record.HospitalId),
+    hospitalId: firstNonEmpty(record.clinicId, record.ClinicId, record.hospitalId, record.HospitalId, record.clinicID, ""),
+    clinicId: firstNonEmpty(record.clinicId, record.ClinicId, record.hospitalId, record.HospitalId, ""),
+    adminId: firstNonEmpty(record.adminId, record.AdminId, ""),
+    adminEmail: firstNonEmpty(record.adminEmail, record.AdminEmail, record.email, record.Email, ""),
+    email: firstNonEmpty(record.email, record.Email, record.adminEmail, record.AdminEmail, ""),
+    adminName: firstNonEmpty(record.adminName, record.AdminName, record.admin?.name, record.name, ""),
+    clinicName: firstNonEmpty(record.clinicName, record.ClinicName, record.hospitalName, record.HospitalName, ""),
+    phone: firstNonEmpty(record.mobileNumber, record.MobileNumber, record.phone, record.Phone, record.phoneNumber, record.PhoneNumber, ""),
+    mobileNumber: firstNonEmpty(record.mobileNumber, record.MobileNumber, record.phone, record.Phone, record.phoneNumber, record.PhoneNumber, ""),
+    address: firstNonEmpty(record.address, record.Address, ""),
+    paymentMethod: firstNonEmpty(record.paymentMethod, record.PaymentMethod, ""),
+    source: firstNonEmpty(record.recordSource, record.RecordSource, record.source, record.Source, ""),
+    recordSource: firstNonEmpty(record.recordSource, record.RecordSource, record.source, record.Source, ""),
     planId: planId ?? plan.id,
     subscriptionPlanId: planId ?? plan.id,
-    planName: subscription.planName ?? subscription.PlanName ?? (embeddedPlan || catalogPlan ? plan.name : ""),
-    status: subscription.status ?? subscription.Status ?? "",
-    billingCycle: subscription.billingCycle ?? subscription.BillingCycle ?? getBillingCycle(durationMonths),
+    planName: firstNonEmpty(record.planName, record.PlanName, (embeddedPlan || catalogPlan ? plan.name : "")),
+    status: firstNonEmpty(record.status, record.Status, record.subscriptionStatus, record.SubscriptionStatus, record.lifecycleStatus, record.LifecycleStatus, ""),
+    billingCycle: firstNonEmpty(record.billingCycle, record.BillingCycle, getBillingCycle(durationMonths)),
     startDate,
-    renewalDate: dateOnly(subscription.expiryDate ?? subscription.ExpiryDate ?? subscription.endDate ?? subscription.EndDate ?? subscription.renewalDate ?? subscription.RenewalDate ?? subscription.subscriptionEndDate ?? subscription.SubscriptionEndDate),
+    renewalDate: dateOnly(record.expiryDate ?? record.ExpiryDate ?? record.endDate ?? record.EndDate ?? record.renewalDate ?? record.RenewalDate ?? record.subscriptionEndDate ?? record.SubscriptionEndDate),
     months: durationMonths, durationMonths,
-    ...readPurchasedEntitlements(subscription, embeddedPlan || catalogPlan?.raw || {}),
+    ...readPurchasedEntitlements(record, embeddedPlan || catalogPlan?.raw || {}),
     includesLab,
     subscriptionType: includesLab == null ? "-" : includesLab ? "With Lab" : "Without Lab",
     modules: includesLab == null ? [] : sanitizeModulesForLabAccess(CMS_MODULES.map((item) => item.key), includesLab),
     amount,
-    paidAmount: optionalNumber(subscription.paidAmount ?? subscription.PaidAmount ?? subscription.amountPaid ?? subscription.AmountPaid),
-    paymentStatus: subscription.paymentStatus ?? subscription.PaymentStatus ?? "",
-    paymentReference: subscription.paymentReference ?? subscription.PaymentReference ?? subscription.transactionId ?? subscription.TransactionId ?? "",
-    lastPaymentDate: dateOnly(subscription.lastPaymentDate ?? subscription.LastPaymentDate ?? subscription.paymentDate),
+    paidAmount: optionalNumber(firstNonEmpty(record.paidAmount, record.PaidAmount, record.amountPaid, record.AmountPaid, payment.paidAmount, payment.PaidAmount, payment.amountPaid, payment.AmountPaid, payment.amount, payment.Amount, purchase.paidAmount, purchase.PaidAmount, purchase.amountPaid, purchase.AmountPaid, purchasePayment.paidAmount, purchasePayment.PaidAmount, purchasePayment.amountPaid, purchasePayment.AmountPaid, purchasePayment.amount, purchasePayment.Amount)),
+    paymentStatus: firstNonEmpty(record.paymentStatus, record.PaymentStatus, record.paymentLifecycleStatus, record.PaymentLifecycleStatus, payment.status, payment.Status, payment.paymentStatus, payment.PaymentStatus, purchase.paymentStatus, purchase.PaymentStatus, purchasePayment.status, purchasePayment.Status, purchasePayment.paymentStatus, purchasePayment.PaymentStatus),
+    paymentReference: firstNonEmpty(record.paymentReference, record.PaymentReference, record.transactionId, record.TransactionId, record.gatewayPaymentId, record.GatewayPaymentId, record.orderId, record.OrderId, payment.paymentReference, payment.PaymentReference, payment.transactionId, payment.TransactionId, payment.gatewayPaymentId, payment.GatewayPaymentId, payment.orderId, payment.OrderId, purchase.paymentReference, purchase.PaymentReference, purchase.transactionId, purchase.TransactionId, purchasePayment.paymentReference, purchasePayment.PaymentReference, purchasePayment.transactionId, purchasePayment.TransactionId),
+    lastPaymentDate: firstNonEmpty(record.lastPaymentDate, record.LastPaymentDate, record.paymentDate, record.PaymentDate, record.paidAt, record.PaidAt, record.verifiedAt, record.VerifiedAt, payment.lastPaymentDate, payment.LastPaymentDate, payment.paymentDate, payment.PaymentDate, payment.paidAt, payment.PaidAt, payment.verifiedAt, payment.VerifiedAt, purchase.paymentDate, purchase.PaymentDate, purchase.paidAt, purchase.PaidAt, purchasePayment.paymentDate, purchasePayment.PaymentDate, purchasePayment.paidAt, purchasePayment.PaidAt),
     raw: subscription,
+  };
+};
+export const mergeCurrentSubscriptionPayment = (subscription, purchaseHistory = []) => {
+  if (!subscription || !Array.isArray(purchaseHistory)) return subscription;
+  const raw = subscription.raw || {};
+  const current = raw.currentSubscription ?? raw.CurrentSubscription ?? {};
+  const subscriptionId = firstNonEmpty(
+    current.subscriptionId, current.SubscriptionId, current.id, current.Id,
+    raw.subscriptionId, raw.SubscriptionId, subscription.id
+  );
+  if (!subscriptionId) return subscription;
+  const relatedPurchase = purchaseHistory.find((purchase) => {
+    const nested = purchase?.purchase ?? purchase?.Purchase ?? {};
+    const nestedSubscription = purchase?.subscription ?? purchase?.Subscription ?? nested.subscription ?? nested.Subscription ?? {};
+    const linkedId = firstNonEmpty(
+      purchase?.subscriptionId, purchase?.SubscriptionId,
+      purchase?.activatedSubscriptionId, purchase?.ActivatedSubscriptionId,
+      purchase?.currentSubscriptionId, purchase?.CurrentSubscriptionId,
+      nested.subscriptionId, nested.SubscriptionId,
+      nestedSubscription.subscriptionId, nestedSubscription.SubscriptionId,
+      nestedSubscription.id, nestedSubscription.Id
+    );
+    return linkedId !== "" && String(linkedId) === String(subscriptionId);
+  });
+  if (!relatedPurchase) return subscription;
+  const purchaseDetails = normalizeClinicSubscription(relatedPurchase);
+  return {
+    ...subscription,
+    paidAmount: firstNonEmpty(subscription.paidAmount, purchaseDetails.paidAmount),
+    paymentStatus: firstNonEmpty(subscription.paymentStatus, purchaseDetails.paymentStatus),
+    paymentReference: firstNonEmpty(subscription.paymentReference, purchaseDetails.paymentReference),
+    lastPaymentDate: firstNonEmpty(subscription.lastPaymentDate, purchaseDetails.lastPaymentDate),
+    paymentHistoryRaw: relatedPurchase,
   };
 };
 export const readSubscriptionPlans=()=>readStoredJson(SUBSCRIPTION_PLANS_STORAGE_KEY,[]).map(normalizeSubscriptionPlan);
@@ -213,11 +273,13 @@ export const fetchSubscriptionPaymentMethods=async()=>{
   const methods=parseList(response).map((method)=>({
     code:String(method.code??method.Code??method.id??method.Id??"").trim(),
     name:String(method.name??method.Name??method.label??method.Label??method.code??method.Code??"").trim(),
-    enabled:asBoolean(method.enabled??method.Enabled??true),
+    enabled:asBoolean(method.enabled??method.Enabled??false),
     liveProcessingAvailable:asBoolean(method.liveProcessingAvailable??method.LiveProcessingAvailable??false),
   })).filter((method)=>method.code&&method.enabled);
   return {
     gatewayConfigured:asBoolean(response?.gatewayConfigured??response?.GatewayConfigured??false),
+    merchant:String(response?.merchant??response?.Merchant??""),
+    mode:String(response?.mode??response?.Mode??""),
     methods,
   };
 };
@@ -305,9 +367,7 @@ export const initiateSubscriptionPayment=async(purchaseId,paymentMethod,{authent
   if(!Number.isInteger(Number(purchaseId))||Number(purchaseId)<1)throw new Error("The checkout response did not include a valid purchase ID.");
   const method=String(paymentMethod||"").trim();
   if(!method)throw new Error("Select a payment method.");
-  const initiation = unwrap(await requestJson(API_ENDPOINTS.subscriptions.initiatePayment, { method: 'POST', body: { purchaseId: Number(purchaseId), paymentMethod: method } }));
-  const checkout = initiation?.checkoutOptions ?? initiation?.checkout ?? initiation;
-  const order = (checkout?.paymentSessionId || checkout?.payment_session_id) ? initiation : await createCmsPaymentOrder(purchaseId);
+  const order = await createCmsPaymentOrder(purchaseId);
   return unwrap(await runVerifiedCheckout({ response: order, verify: body => verifyCmsPayment({ purchaseId: Number(purchaseId), ...body }) }));
 };
 export const confirmDemoSubscriptionPayment=async(purchaseId,paymentMethod,simulateResult,demoToken)=>{
@@ -346,6 +406,36 @@ export const fetchAdminDemoPurchases=async()=>{
 export const fetchSubscriptionPaymentStatus=async(purchaseId)=>{
   if(!Number.isInteger(Number(purchaseId))||Number(purchaseId)<1)throw new Error("A valid purchase ID is required to check payment status.");
   return unwrap(await fetchCmsPaymentStatus(purchaseId));
+};
+export const resumeSubscriptionPayment=async(purchaseId)=>{
+  const id=Number(purchaseId);
+  if(!Number.isSafeInteger(id)||id<1)throw new Error("A valid purchase ID is required to resume payment.");
+  const response=await resumeCmsSubscriptionPayment(id);
+  let checkout=response;
+  for(let depth=0;depth<5;depth++){
+    const next=checkout?.data??checkout?.result;
+    if(!next||typeof next!=="object")break;
+    checkout=next;
+  }
+  const checkoutOptions=checkout?.checkoutOptions??checkout?.checkout??checkout;
+  const hasPaymentSession=Boolean(checkoutOptions?.paymentSessionId??checkoutOptions?.payment_session_id??checkout?.paymentSessionId??checkout?.payment_session_id);
+  if(!hasPaymentSession){
+    const status=await fetchSubscriptionPaymentStatus(id);
+    const values=[status?.paymentStatus,status?.PaymentStatus,status?.purchaseStatus,status?.PurchaseStatus,status?.lifecycleStatus,status?.LifecycleStatus,status?.paymentLifecycleStatus,status?.PaymentLifecycleStatus,status?.gatewayPaymentStatus,status?.GatewayPaymentStatus,status?.gatewayStatus,status?.GatewayStatus,status?.activationStatus,status?.ActivationStatus,status?.activationState,status?.ActivationState,status?.subscriptionStatus,status?.SubscriptionStatus,status?.payment?.status,status?.Payment?.Status,status?.purchase?.paymentStatus,status?.purchase?.PaymentStatus,status?.purchase?.lifecycleStatus,status?.purchase?.LifecycleStatus,status?.purchase?.status,status?.Purchase?.Status,status?.data?.paymentStatus,status?.data?.PaymentStatus,status?.data?.lifecycleStatus,status?.data?.LifecycleStatus,status?.data?.paymentLifecycleStatus,status?.data?.PaymentLifecycleStatus,status?.data?.activationStatus,status?.data?.ActivationStatus,status?.data?.subscriptionStatus,status?.data?.SubscriptionStatus,status?.data?.payment?.status,status?.data?.purchase?.paymentStatus,status?.data?.purchase?.status,status?.data?.status,status?.data?.Status];
+    const completed=values.some(value=>["paid","success","successful","succeeded","completed","verified","approved","active","activated"].includes(String(value??"").trim().toLowerCase()));
+    if(completed)return unwrap(await verifyCmsPayment({purchaseId:id}));
+    const reusableOrder=await createCmsPaymentOrder(id);
+    return unwrap(await runVerifiedCheckout({response:reusableOrder,verify:body=>verifyCmsPayment({purchaseId:id,...body})}));
+  }
+  return unwrap(await runVerifiedCheckout({response,verify:body=>verifyCmsPayment({purchaseId:id,...body})}));
+};
+export const fetchSubscriptionHistory=async()=>{
+  const response=unwrap(await requestJson(API_ENDPOINTS.subscriptions.history));
+  if(Array.isArray(response))return response;
+  for(const key of ["history","subscriptionHistory","subscriptionPurchaseHistory","purchaseHistory","subscriptionPurchases","purchases","purchaseRecords","records","items","results"]){
+    if(Array.isArray(response?.[key]))return response[key];
+  }
+  return parseList(response);
 };
 export const createRenewalCheckout=async({subscriptionPlanId,paymentMethod})=>{
   const planId=Number(subscriptionPlanId);
@@ -434,6 +524,12 @@ export const fetchMySubscription = async () => {
     const pending = readLandingSubscriptionRequests().find((item) => String(item.adminEmail).toLowerCase() === String(email).toLowerCase());
     if (pending) return pending;
     throw error;
+  }
+  for (const key of ["subscription", "Subscription", "clinicSubscription", "ClinicSubscription", "mySubscription", "MySubscription"]) {
+    if (response?.[key] && typeof response[key] === "object" && !Array.isArray(response[key])) {
+      response = { ...response[key], ...response };
+      break;
+    }
   }
   if (!response || typeof response !== "object" || Array.isArray(response) || !Object.keys(response).length) return null;
   const subscription = normalizeClinicSubscription(response);

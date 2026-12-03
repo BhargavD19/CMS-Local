@@ -768,7 +768,7 @@ function Admins() {
       ) : null}
 
       {selectedAdmin ? (
-        <div className="sa-form-card" style={{ marginBottom: 16 }}>
+        <div className="sa-form-card sa-admin-view-card" style={{ marginBottom: 16 }}>
           <Header
             title="View Admin"
             action={

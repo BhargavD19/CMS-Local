@@ -7,6 +7,10 @@
 .payment-api-panel label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; min-width: 0; }
 .payment-api-panel :is(input:not([type=checkbox]), select, textarea) { box-sizing: border-box; width: 100%; min-height: 38px; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 7px; background: #fff; color: #334155; font: inherit; }
 .payment-api-panel textarea { min-height: 70px; }
+.payment-password-field { position: relative; display: block; width: 100%; min-width: 0; }
+.payment-api-panel .payment-password-field input { padding-right: 44px; }
+.payment-api-panel .payment-password-toggle { position: absolute; top: 50%; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 32px; min-height: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--theme-primary-dark, #0f5960); transform: translateY(-50%); }
+.payment-api-panel .payment-password-toggle:hover { background: var(--theme-primary-soft, #e6f5f4); }
 .payment-api-panel .payment-api-check { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 10px 0; }
 .payment-api-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .payment-api-panel button { padding: 8px 12px; min-height: 36px; border: 1px solid var(--theme-primary-glow, #cbd5e1); border-radius: 7px; background: #fff; color: var(--theme-primary-dark, #0f5960); font: inherit; font-weight: 600; cursor: pointer; }

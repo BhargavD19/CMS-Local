@@ -8,18 +8,22 @@ import Header from "../../../components/superadmin/Header";
 import DataTable from "../../../components/superadmin/DataTable";
 import { useToast } from "../../../components/ToastProvider";
 import { formatIndianCurrency } from "../../../utils/format";
+import { formatUtcDateIST, formatUtcDateTimeIST } from "../../../utils/dateTimeFormat";
 import {
   activateSubscriptionUpgrade,
   createUpgradeCheckout,
   activateSubscriptionRenewal,
   createRenewalCheckout,
   fetchMySubscription,
+  fetchSubscriptionHistory,
+  mergeCurrentSubscriptionPayment,
   fetchRenewalHistory,
   fetchSubscriptionPaymentMethods,
   fetchSubscriptionPaymentStatus,
   fetchSubscriptionPlans,
   getSubscriptionPurchaseId,
   initiateSubscriptionPayment,
+  resumeSubscriptionPayment,
 } from "../../../utils/subscriptionFlow";
 
 const readRenewalValue = (renewal, ...keys) => {
@@ -50,13 +54,37 @@ const isActivatedRenewal = (renewal) =>
   ["active", "activated"].includes(String(renewal.status).trim().toLowerCase());
 
 const readPaymentStatus = (value) =>
-  readRenewalValue(value, "paymentStatus", "PaymentStatus", "purchaseStatus", "PurchaseStatus", "payment.status", "Payment.Status", "status", "Status", "data.paymentStatus", "data.PaymentStatus", "data.status", "data.Status");
+  readRenewalValue(value, "paymentStatus", "PaymentStatus", "purchaseStatus", "PurchaseStatus", "lifecycleStatus", "LifecycleStatus", "paymentLifecycleStatus", "PaymentLifecycleStatus", "gatewayPaymentStatus", "GatewayPaymentStatus", "gatewayStatus", "GatewayStatus", "paymentState", "PaymentState", "activationStatus", "ActivationStatus", "activationState", "ActivationState", "subscriptionStatus", "SubscriptionStatus", "payment.status", "Payment.Status", "status", "Status", "data.paymentStatus", "data.PaymentStatus", "data.lifecycleStatus", "data.LifecycleStatus", "data.paymentLifecycleStatus", "data.PaymentLifecycleStatus", "data.activationStatus", "data.ActivationStatus", "data.subscriptionStatus", "data.SubscriptionStatus", "data.status", "data.Status");
+const isPaymentConfirmed = (value) => ["paymentStatus", "PaymentStatus", "purchaseStatus", "PurchaseStatus", "lifecycleStatus", "LifecycleStatus", "paymentLifecycleStatus", "PaymentLifecycleStatus", "gatewayPaymentStatus", "GatewayPaymentStatus", "gatewayStatus", "GatewayStatus", "activationStatus", "ActivationStatus", "activationState", "ActivationState", "subscriptionStatus", "SubscriptionStatus", "payment.status", "Payment.Status", "data.paymentStatus", "data.PaymentStatus", "data.lifecycleStatus", "data.LifecycleStatus", "data.activationStatus", "data.ActivationStatus", "data.subscriptionStatus", "data.SubscriptionStatus", "data.status", "data.Status"]
+  .map((path) => String(readRenewalValue(value, path) || "").trim().toLowerCase())
+  .some((status) => ["paid", "success", "successful", "succeeded", "completed", "verified", "approved", "active", "activated"].includes(status));
+
+const isPendingPurchase = (purchase) => {
+  const isPendingState = (value) => {
+    const status = String(value || "").trim().toLowerCase().replace(/[_-]+/g, " ");
+    return ["pending", "initiated", "processing", "created", "unpaid", "awaiting payment", "requires action", "action required"].some((candidate) => status.includes(candidate));
+  };
+  return isPendingState(purchase.paymentStatus) || isPendingState(purchase.status);
+};
+const isSubscriptionChangePurchase = (purchase) => Boolean(purchase.isRenewal || purchase.IsRenewal || purchase.isUpgrade || purchase.IsUpgrade || purchase.purchase?.isRenewal || purchase.purchase?.IsRenewal || purchase.purchase?.isUpgrade || purchase.purchase?.IsUpgrade) || /renew|upgrade/i.test(String(purchase.purchaseType || purchase.PurchaseType || purchase.type || purchase.Type || purchase.purchaseKind || purchase.kind || purchase.purchase?.purchaseType || purchase.purchase?.PurchaseType || purchase.purchase?.type || purchase.purchase?.Type || ""));
+const normalizeHistoryPurchase = (purchase) => ({
+  ...purchase,
+  id: readRenewalValue(purchase, "purchaseId", "PurchaseId", "subscriptionPurchaseId", "SubscriptionPurchaseId", "id", "Id", "purchase.purchaseId", "purchase.PurchaseId", "purchase.id", "purchase.Id"),
+  paymentStatus: readRenewalValue(purchase, "paymentStatus", "PaymentStatus", "paymentLifecycleStatus", "PaymentLifecycleStatus", "gatewayPaymentStatus", "GatewayPaymentStatus", "paymentState", "PaymentState", "lifecycleStatus", "LifecycleStatus", "payment.status", "Payment.Status", "purchase.paymentStatus", "purchase.PaymentStatus", "purchase.lifecycleStatus", "purchase.LifecycleStatus", "purchase.payment.status", "purchase.Payment.Status"),
+  status: readRenewalValue(purchase, "status", "Status", "purchaseStatus", "PurchaseStatus", "activationStatus", "ActivationStatus", "subscriptionStatus", "SubscriptionStatus", "purchase.status", "purchase.Status", "purchase.activationStatus", "purchase.ActivationStatus"),
+  raw: purchase,
+});
 
 export default function AdminSubscription() {
   const toast = useToast();
   const [subscription, setSubscription] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [purchaseHistory, setPurchaseHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState("");
+  const [initialResumeAction, setInitialResumeAction] = useState(false);
+  const [initialPurchaseNotice, setInitialPurchaseNotice] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [plans, setPlans] = useState([]);
   const [paymentMethods, setPaymentMethods] = useState([]);
@@ -71,6 +99,10 @@ export default function AdminSubscription() {
   const [pendingPurchase, setPendingPurchase] = useState(null);
   const [upgradePurchases, setUpgradePurchases] = useState([]);
   const [renewalAction, setRenewalAction] = useState("");
+  const hasPurchaseHistory = purchaseHistory.length > 0;
+  const currentStatus = String(subscription?.status || "").trim().toLowerCase().replace(/[_-]+/g, " ");
+  const hasExplicitSubscriptionStatus = ["active", "expired", "past due", "overdue", "renewal due", "cancelled", "canceled", "suspended"].includes(currentStatus);
+  const hasSubscriptionHistory = hasPurchaseHistory || hasExplicitSubscriptionStatus;
   const loadRenewals = async () => {
     setRenewalLoading(true);
     setRenewalError("");
@@ -117,29 +149,80 @@ export default function AdminSubscription() {
   useEffect(() => {
     let active = true;
     setLoading(true); setError("");
-    fetchMySubscription().then((value) => {
+    setHistoryLoading(true); setHistoryError("");
+    Promise.allSettled([fetchMySubscription(), fetchSubscriptionHistory()]).then(([subscriptionResult, historyResult]) => {
       if (!active) return;
-      setSubscription(value);
+      if (subscriptionResult.status === "fulfilled") {
+        setSubscription(subscriptionResult.value);
+      } else if (subscriptionResult.reason?.status === 404) {
+        setSubscription(null);
+      } else {
+        setSubscription(null);
+        const message = subscriptionResult.reason?.message || "Unable to load subscription.";
+        setError(message); toast.error(message);
+      }
+      if (historyResult.status === "fulfilled") {
+        setPurchaseHistory(historyResult.value.map(normalizeHistoryPurchase));
+      } else {
+        setPurchaseHistory([]);
+        setHistoryError(historyResult.reason?.message || "Unable to load subscription purchase history.");
+      }
       if (refresh) toast.success("Subscription refreshed.");
-    }).catch((failure) => {
-      if (!active) return;
-      setSubscription(null);
-      const message = failure.message || "Unable to load subscription.";
-      setError(message); toast.error(message);
-    }).finally(() => { if (active) setLoading(false); });
+    }).finally(() => {
+      if (active) { setLoading(false); setHistoryLoading(false); }
+    });
     return () => { active = false; };
   }, [refresh, toast]);
   useEffect(() => {
-    if (subscription) loadRenewals();
-  }, [subscription]);
+    if (subscription && hasSubscriptionHistory) loadRenewals();
+  }, [subscription, hasSubscriptionHistory]);
   useEffect(() => {
     if (pendingPurchase) return;
     const eligible = plans.filter(plan => !subscription || (purchaseType === "renewal" ? String(plan.id) === String(subscription.subscriptionPlanId) : String(plan.id) !== String(subscription.subscriptionPlanId)));
     setRenewalPlanId(current => eligible.some(plan => String(plan.id) === String(current)) ? current : String(eligible[0]?.id || ""));
   }, [plans, subscription, purchaseType, pendingPurchase]);
+  const pendingInitialPurchase = purchaseHistory.find((purchase) =>
+    !isSubscriptionChangePurchase(purchase) && isPendingPurchase(purchase) && purchase.id &&
+    (!subscription || !hasSubscriptionHistory || currentStatus !== "active")
+  );
+  const resumeInitialPurchase = async () => {
+    if (!pendingInitialPurchase?.id || initialResumeAction) return;
+    if (!gatewayConfigured) {
+      setHistoryError("Online payment is currently unavailable. Please contact the platform administrator.");
+      return;
+    }
+    setInitialResumeAction(true);
+    setInitialPurchaseNotice("");
+    setHistoryError("");
+    try {
+      const resumed = await resumeSubscriptionPayment(pendingInitialPurchase.id);
+      let paymentStatus = readPaymentStatus(resumed);
+      let latestLifecycle = resumed;
+      try {
+        const latestStatus = await fetchSubscriptionPaymentStatus(pendingInitialPurchase.id);
+        latestLifecycle = latestStatus;
+        paymentStatus = readPaymentStatus(latestStatus) || paymentStatus;
+      } catch { /* Keep the verified resume response if status refresh is unavailable. */ }
+      if (isPaymentConfirmed(latestLifecycle) || isPaymentConfirmed(resumed)) {
+        setInitialPurchaseNotice("Payment verified. Subscription activation status is refreshing.");
+        toast.success("Payment verified.");
+        setRefresh((value) => value + 1);
+      } else {
+        setInitialPurchaseNotice(`Payment for purchase ${pendingInitialPurchase.id} is ${paymentStatus || "pending"}.`);
+      }
+    } catch (failure) {
+      setHistoryError(failure.message || "Unable to resume this subscription payment.");
+    } finally {
+      setInitialResumeAction(false);
+    }
+  };
   const checkoutRenewal = async (event) => {
     event.preventDefault();
     if (renewalAction) return;
+    if (!gatewayConfigured) {
+      setRenewalError("Online payment is currently unavailable. Please contact the platform administrator.");
+      return;
+    }
     setRenewalAction("checkout");
     setRenewalError("");
     setRenewalNotice("");
@@ -226,6 +309,9 @@ export default function AdminSubscription() {
     }
   };
   const currency = (value) => value == null ? "-" : formatIndianCurrency(value);
+  const currentSubscriptionRaw = subscription?.raw?.currentSubscription || subscription?.raw?.CurrentSubscription || subscription?.raw || {};
+  const paymentSubscription = mergeCurrentSubscriptionPayment(subscription, purchaseHistory);
+  const paymentRaw = paymentSubscription?.paymentHistoryRaw || currentSubscriptionRaw;
   const details = subscription ? [
     ["Plan", subscription.planName],
     ["Plan ID", subscription.subscriptionPlanId],
@@ -236,12 +322,12 @@ export default function AdminSubscription() {
     ["Billing cycle", subscription.billingCycle],
     ["Duration (months)", subscription.durationMonths],
     ["Subscription amount", currency(subscription.amount)],
-    ["Paid amount", currency(subscription.paidAmount)],
-    ["Payment status", subscription.paymentStatus],
-    ["Payment reference", subscription.paymentReference],
-    ["Last payment date", subscription.lastPaymentDate],
-    ["Start date", subscription.startDate],
-    ["Renewal date", subscription.renewalDate],
+    ["Paid amount", currency(paymentSubscription.paidAmount)],
+    ["Payment status", paymentSubscription.paymentStatus],
+    ["Payment reference", paymentSubscription.paymentReference],
+    ["Last payment date", formatUtcDateIST(readRenewalValue(paymentRaw, "lastPaymentDate", "LastPaymentDate", "paymentDate", "PaymentDate", "paidAt", "PaidAt", "verifiedAt", "VerifiedAt", "payment.paidAt", "Payment.PaidAt", "payment.paymentDate", "Payment.PaymentDate", "payment.verifiedAt", "Payment.VerifiedAt", "purchase.paymentDate", "Purchase.PaymentDate", "purchase.paidAt", "Purchase.PaidAt", "purchase.payment.paidAt", "Purchase.Payment.PaidAt", "purchase.payment.paymentDate", "Purchase.Payment.PaymentDate"), paymentSubscription.lastPaymentDate || "-")],
+    ["Start date", formatUtcDateIST(readRenewalValue(currentSubscriptionRaw, "startDate", "StartDate"), subscription.startDate || "-")],
+    ["Renewal date", formatUtcDateIST(readRenewalValue(currentSubscriptionRaw, "endDate", "EndDate", "expiryDate", "ExpiryDate", "renewalDate", "RenewalDate"), subscription.renewalDate || "-")],
     ["Subscription status", subscription.status],
     ["Clinic", subscription.clinicName],
     ["Clinic ID", subscription.hospitalId],
@@ -253,13 +339,27 @@ export default function AdminSubscription() {
     ["Record source", subscription.source],
   ] : [];
   return <div className="admin-subscription-page">
-    <Header title="Subscription Details" action={<button type="button" className="sa-btn" title="Refresh subscription" aria-label="Refresh subscription" disabled={loading} onClick={() => setRefresh((value) => value + 1)}><RefreshCw size={16} /></button>} />
+    <Header title="Subscription Details" action={<button type="button" className="sa-btn" title="Refresh subscription" aria-label="Refresh subscription" disabled={loading || historyLoading} onClick={() => setRefresh((value) => value + 1)}><RefreshCw size={16} /></button>} />
     {error && <div className="sa-state sa-state--error" role="alert">{error} <Link to="/plans">View available plans</Link></div>}
-    {loading ? <div className="sa-state">Loading...</div> : subscription ? <section className="sa-form-card">
+    {historyError && <div className="sa-state sa-state--error" role="alert">{historyError}</div>}
+    {loading || (!hasSubscriptionHistory && historyLoading) ? <div className="sa-state">Loading...</div> : subscription && hasSubscriptionHistory && !pendingInitialPurchase ? <section className="sa-form-card">
       <h3>Plan Summary</h3>
       <div className="sa-form-grid">{details.map(([label, value], index) => <div className="sa-form-field" key={label}><label htmlFor={"subscription-detail-" + index}>{label}</label><input id={"subscription-detail-" + index} readOnly value={value == null || value === "" ? "-" : value} /></div>)}</div>
-    </section> : !error && <section aria-label="Purchase your first subscription"><p>Choose a plan for your clinic. Your signed-in Admin account details will be used automatically at checkout.</p><SubscriptionPlans /></section>}
-    {subscription && <>
+    </section> : !error && !historyError && <>
+      {pendingInitialPurchase ? <section className="sa-form-card" aria-label="Resume pending subscription purchase">
+        <h3>Complete your subscription purchase</h3>
+        <p>Purchase #{pendingInitialPurchase.id} is already pending. Resume payment to continue without creating a duplicate purchase.</p>
+        {initialPurchaseNotice && <div className="sa-state" role="status">{initialPurchaseNotice}</div>}
+        <button type="button" className="sa-btn sa-btn-primary" onClick={resumeInitialPurchase} disabled={initialResumeAction || !gatewayConfigured}>
+          {initialResumeAction ? "Resuming payment..." : "Resume payment"}
+        </button>
+      </section> : !historyLoading && !hasPurchaseHistory ? <section aria-label="Purchase your first subscription"><p>Choose a plan for your clinic. Your signed-in Admin account details will be used automatically at checkout.</p><SubscriptionPlans /></section> : !historyLoading && <section className="sa-form-card" aria-label="Existing subscription purchase history">
+        <h3>Subscription history found</h3>
+        <p>Your account has previous subscription purchases, but no current subscription was returned. Refresh the status before starting another purchase.</p>
+        <button type="button" className="sa-btn" onClick={() => setRefresh((value) => value + 1)} disabled={loading || historyLoading}>Refresh subscription status</button>
+      </section>}
+    </>}
+    {subscription && hasSubscriptionHistory && !pendingInitialPurchase && <>
     <section className="sa-form-card" style={{ marginTop: 16 }}>
       <h3>Renew or upgrade subscription</h3>
       <div className="sa-form-field"><label htmlFor="purchase-type">Purchase type</label><select id="purchase-type" value={purchaseType} disabled={Boolean(renewalAction) || Boolean(pendingPurchase)} onChange={event => setPurchaseType(event.target.value)}><option value="renewal">Renew current plan</option><option value="upgrade">Upgrade to another plan</option></select></div>
@@ -279,15 +379,15 @@ export default function AdminSubscription() {
             </div>
             <div className="sa-form-field">
               <label htmlFor="renewal-payment-method">Payment method</label>
-              <select id="renewal-payment-method" required value={renewalPaymentMethod} onChange={(event) => setRenewalPaymentMethod(event.target.value)} disabled={Boolean(renewalAction) || Boolean(pendingPurchase) || !paymentMethods.length}>
+              <select id="renewal-payment-method" required value={renewalPaymentMethod} onChange={(event) => setRenewalPaymentMethod(event.target.value)} disabled={Boolean(renewalAction) || Boolean(pendingPurchase) || !gatewayConfigured || !paymentMethods.length}>
                 <option value="">Select payment method</option>
                 {paymentMethods.map((method) => <option key={method.code} value={method.code}>{method.name}</option>)}
               </select>
             </div>
           </div>
-          {!gatewayConfigured && paymentMethods.length ? <p>Payment gateway is not configured; payment initiation may use the development simulation.</p> : null}
+          {!gatewayConfigured || !paymentMethods.length ? <p role="status">Online payment is currently unavailable. Please contact the platform administrator.</p> : null}
           <div className="sa-subscription-actions">
-            <button className="sa-btn sa-btn-primary" type="submit" disabled={Boolean(renewalAction) || !renewalPlanId || !renewalPaymentMethod}>
+            <button className="sa-btn sa-btn-primary" type="submit" disabled={Boolean(renewalAction) || !gatewayConfigured || !renewalPlanId || !renewalPaymentMethod}>
               {renewalAction === "checkout" ? "Processing..." : pendingPurchase ? "Continue payment for this purchase" : "Create checkout"}
             </button>
           </div>
@@ -308,7 +408,7 @@ export default function AdminSubscription() {
         { key: "paymentMethod", label: "Payment Method", width: "140px", render: (row) => row.paymentMethod || "-" },
         { key: "paymentStatus", label: "Payment", width: "120px", render: (row) => row.paymentStatus || "-" },
         { key: "status", label: "Status", width: "120px", render: (row) => row.status || "-" },
-        { key: "createdAt", label: "Date", width: "150px", render: (row) => row.createdAt ? String(row.createdAt).slice(0, 10) : "-" },
+        { key: "createdAt", label: "Date", width: "150px", render: (row) => formatUtcDateTimeIST(row.createdAt) },
         { key: "actions", label: "Action", width: "200px", render: (row) => isActivatedRenewal(row) ? "Activated" : (
           <>
             {!isPaidRenewal(row) ? <button type="button" className="sa-btn" onClick={() => checkRenewalPaymentStatus(row)} disabled={!row.id || Boolean(renewalAction)}>{renewalAction === String(row.id) ? "Checking..." : "Check status"}</button> : null}

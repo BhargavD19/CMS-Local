@@ -137,6 +137,7 @@ export const API_ENDPOINTS = {
     adminPlanById: "subscriptions/admin/plans/{id}",
     adminPlanPrice: "subscriptions/admin/plans/{id}/price",
     checkout: "subscriptions/checkout",
+    history: "subscriptions/history",
     paymentMethods: "subscriptions/payment-methods",
     initiatePayment: "subscriptions/payments/initiate",
     confirmDemoPayment: "subscriptions/demo/payments/confirm",
@@ -630,6 +631,12 @@ export const PAYMENT_API_CONTRACTS = {
     "auth": "hospital",
     "query": []
   },
+  "POST cms/subscription-payments/{purchaseId}/resume": {
+    "method": "POST",
+    "path": "cms/subscription-payments/{purchaseId}/resume",
+    "auth": "admin",
+    "query": []
+  },
   "POST cms/subscription-payments/refunds/{purchaseId}": {
     "method": "POST",
     "path": "cms/subscription-payments/refunds/{purchaseId}",
@@ -1071,15 +1078,8 @@ export const PAYMENT_API_CONTRACTS = {
     "path": "cms-owner/payment-settings/test-connection",
     "auth": "superadmin",
     "query": [],
-    "fields": [
-      "mode",
-      "credentialId",
-      "orderId"
-    ],
-    "required": [
-      "mode",
-      "orderId"
-    ]
+    "fields": ["mode"],
+    "required": ["mode"]
   },
   "GET hospital-payments/reports/revenue/branches": {
     "method": "GET",

@@ -15,6 +15,7 @@ import {
   mergeDiagnosisOption,
 } from "../utils/diagnosisOptions";
 import { formatDateMMDDYYYY } from "../../utils/dateFormat";
+import { formatUtcDateTimeIST } from "../../utils/dateTimeFormat";
 import { fetchConsultationVitals, mergeStoredAppointmentVitals } from "../../utils/appointmentVitals";
 import { getClinicDisplayName } from "../../utils/clinicDisplay";
 import { getClinicInvoiceBranding } from "../../utils/clinicBranding";
@@ -764,7 +765,7 @@ function Consultation() {
   };
 
   const buildConsultationHtml = () => {
-    const printedAt = formatPrintDateTime(new Date());
+    const printedAt = formatUtcDateTimeIST(new Date());
     const consultDate = formatPrintDateTime(appointment?.date || new Date());
     const logoUrl = clinicBranding.logoUrl;
     const watermarkUrl = clinicBranding.watermarkUrl;

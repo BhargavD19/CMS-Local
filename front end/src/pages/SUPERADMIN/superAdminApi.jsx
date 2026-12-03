@@ -1,4 +1,5 @@
 import { apiUrl, cacheGlobalSettings, getApiSessionToken } from "../../config/api";
+import { formatUtcDateTimeIST } from "../../utils/dateTimeFormat";
 import {
   getRevenueBreakdown as getSharedRevenueBreakdown,
   getRevenueTotals as getSharedRevenueTotals,
@@ -339,13 +340,7 @@ const formatRoleLabel = (value) => {
 };
 
 const formatDateTime = (value) => {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value);
-  return date.toLocaleString("en-IN", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  return formatUtcDateTimeIST(value, "");
 };
 
 const getTimestamp = (value) => {
@@ -364,7 +359,7 @@ const normalizeUtcDateValue = (value) => {
   return isIsoDateTime && !hasTimezone ? `${text}Z` : text;
 };
 
-const formatAuditDateTime = (value) => formatDateTime(normalizeUtcDateValue(value));
+const formatAuditDateTime = (value) => formatUtcDateTimeIST(normalizeUtcDateValue(value), "");
 
 const getAuditTimestamp = (value) => getTimestamp(normalizeUtcDateValue(value));
 

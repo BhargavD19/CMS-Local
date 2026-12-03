@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import DatePickerField from "../../components/DatePickerField";
+import { formatUtcDateTimeIST } from "../../utils/dateTimeFormat";
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity, ArrowLeftToLine, Bell, Calendar, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, ClipboardList,
@@ -4810,8 +4811,7 @@ export function PatientBillsPage({ bills = [], patient = null, visits = [] }) {
 
   const formatDate = (record) => {
     const raw = readFirst(record,['invoiceDate','InvoiceDate','billDate','BillDate','date','createdAt','CreatedAt','createdOn','updatedAt']);
-    const date = raw ? new Date(raw) : null;
-    return date && !Number.isNaN(date.getTime()) ? date.toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}) : 'Unknown date';
+    return formatUtcDateTimeIST(raw, "Unknown date");
   };
 
   const invoiceNumber = (record) =>
@@ -5096,9 +5096,7 @@ export function PatientBillsPage({ bills = [], patient = null, visits = [] }) {
     const patientName = readFirst(record, ['patientName', 'PatientName', 'patient.name', 'name', 'customerName']) || readFirst(patient || {}, ['name','fullName','patientName']) || 'Patient';
     const doctorName = readFirst(record, ['doctorName', 'doctor.name', 'provider.name', 'physician']) || 'Doctor';
     const appointmentNumber = readFirst(record, ['appointmentNumber', 'appointmentNo', 'appointmentId', 'appointment.id']) || '-';
-    const rawBillDate = formatDate(record);
-    const parsedBillDate = new Date(rawBillDate);
-    const billDate = Number.isNaN(parsedBillDate.getTime()) ? rawBillDate : parsedBillDate.toLocaleString('en-IN', {day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
+    const billDate = formatDate(record);
     const total = formatAmount(totalAmount(record));
     const due = formatAmount(dueAmount(record));
     const paymentModeValue = displayPaymentMode(record);
