@@ -6343,6 +6343,71 @@ html body .content.superadmin-content .sa-subscriptions-page > .sa-page-header[d
 }
 
 /* Compact only the Subscription Reports KPI cards. */
+.content.superadmin-content:has(> .sa-subscription-kpis):not(:has(.sa-subscriptions-page)) .sa-subscription-table-section > .sa-report-table-scroll {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+.content.superadmin-content:has(> .sa-subscription-kpis):not(:has(.sa-subscriptions-page)) .sa-subscription-table-section > .sa-report-table-scroll > div {
+  width: max-content;
+  min-width: 100%;
+}
+
+/* Keep the wide Subscription Reports table inside its card and scroll it horizontally. */
+.sa-subscription-table-section > .sa-report-table-scroll {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sa-subscription-table-section > .sa-report-table-scroll > div {
+  width: max-content;
+  min-width: 100%;
+}
+
+.sa-subscription-table-section > .sa-report-table-scroll > div > .sa-subscription-report-table {
+  width: max-content !important;
+  min-width: 100%;
+  overflow: visible !important;
+}
+
+.sa-subscription-table-section > .sa-report-table-scroll > div > .sa-subscription-report-table > :is(.sa-table-head, .sa-table-row) {
+  width: max-content !important;
+  min-width: 100%;
+}
+
+.sa-subscription-table-section > .sa-report-table-scroll {
+  scrollbar-width: auto !important;
+  -ms-overflow-style: auto !important;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+}
+
+.sa-subscription-table-section > .sa-report-table-scroll::-webkit-scrollbar {
+  display: block !important;
+  height: 12px !important;
+}
+
+.sa-subscription-table-section > .sa-report-table-scroll::-webkit-scrollbar-track {
+  background: #e2f4f4;
+  border-radius: 999px;
+}
+
+.sa-subscription-table-section > .sa-report-table-scroll::-webkit-scrollbar-thumb {
+  background: var(--theme-primary, #0f9f9a);
+  border: 2px solid #e2f4f4;
+  border-radius: 999px;
+}
+
 .content.superadmin-content:has(> .sa-page-header + .sa-subscription-kpis):not(:has(.sa-subscriptions-page)) > .sa-subscription-kpis {
   grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
   justify-content: stretch;
@@ -6905,6 +6970,10 @@ html[data-cms-theme] .sa-notifications-page .sa-delete-icon:focus-visible {
 }
 
 /* Allow long admin details to wrap without widening the shared header/row grid. */
+html body .content.superadmin-content .sa-admin-view-card {
+  padding: 18px !important;
+}
+
 .content.superadmin-content .sa-table--admins .sa-admin-name-highlight {
   max-width: 100%;
   padding: 4px 8px;

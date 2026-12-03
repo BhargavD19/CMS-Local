@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import Header from "../../../components/superadmin/Header";
 import PasswordField from "../../../components/PasswordField";
+import PaymentAdministration from "../../../components/payments/PaymentAdministration";
 import {
   fetchSettings,
   updateEmailSettings,
@@ -248,6 +249,18 @@ function Settings() {
 
   if (loading) {
     return <div className="sa-state">Loading settings...</div>;
+  }
+
+  if (activeTab === "Payment Settings") {
+    return <>
+      <Header title="System Settings" subtitle="Configure global platform preferences." />
+      <div className="sa-panel sa-settings-form">
+        <div className="sa-tabs">
+          {tabs.map((tab) => <button type="button" key={tab} className={`sa-tab ${activeTab === tab ? "active" : ""}`} onClick={() => setActiveTab(tab)}>{tab}</button>)}
+        </div>
+      </div>
+      <PaymentAdministration scope="cms" canEdit settingsOnly />
+    </>;
   }
 
   return (

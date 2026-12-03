@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import DatePickerField from "../../components/DatePickerField";
+import { formatUtcDateTimeIST } from "../../utils/dateTimeFormat";
 import {
   Activity,
   ArrowLeft,
@@ -440,16 +441,7 @@ const readFirst = (source = {}, keys = [], fallback = "") => {
 };
 
 const formatReceiptDateTime = (value = new Date()) => {
-  const date = new Date(value || Date.now());
-  if (Number.isNaN(date.getTime())) return String(value || "");
-  return date.toLocaleString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  });
+  return formatUtcDateTimeIST(value, String(value || ""));
 };
 
 const formatReceiptDate = (value = new Date()) => {

@@ -16,6 +16,7 @@ import { getClinicInvoiceBranding } from "../../utils/clinicBranding";
 import { useToast } from "../../components/ToastProvider";
 import { validateDate } from "../../utils/validation";
 import { formatDateMMDDYYYY } from "../../utils/dateFormat";
+import { formatUtcDateTimeIST } from "../../utils/dateTimeFormat";
 import { fetchConsultationVitals, mergeStoredAppointmentVitals } from "../../utils/appointmentVitals";
 import { canUseModulePermission, useRolePermissionsSync } from "../../utils/rolePermissions";
 
@@ -763,7 +764,7 @@ function Prescription() {
   const buildPrescriptionHtml = () => {
     const consultId =
       appointment?.appointmentId || appointment?.tokenNumber || `OP${String(Date.now()).slice(-9)}`;
-    const printedAt = formatPrintDateTime(new Date());
+    const printedAt = formatUtcDateTimeIST(new Date());
     const logoUrl = clinicBranding.logoUrl;
     const watermarkUrl = clinicBranding.watermarkUrl;
     const headerTitle = clinicBranding.headerTitle || hospitalName;

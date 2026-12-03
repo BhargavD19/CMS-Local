@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useToast } from '../ToastProvider';
 import * as api from '../../utils/paymentApi';
 import {
   merchantSettingsBody, paymentAmount, paymentDateQuery, paymentRecordList,
@@ -6,6 +7,7 @@ import {
 } from '../../utils/paymentApi';
 import './PaymentAdministration.css';
 import PaymentOperations from './PaymentOperations';
+import { formatUtcDateTimeIST } from '../../utils/dateTimeFormat';
 
 const label = value => value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
 const textValue = value => {
@@ -59,70 +61,132 @@ const RequestStatus = ({ request }) => <>
 </>;
 const Field = ({ title, children }) => <label>{title}{children}</label>;
 const RecordId = ({ title, value, onChange, required = true, disabled = false }) => <Field title={title}><input value={value} onChange={onChange} inputMode="numeric" pattern="[1-9][0-9]*" required={required} disabled={disabled} /></Field>;
-const Mode = ({ value, onChange, all = false }) => <Field title="Payment mode"><select value={value} onChange={onChange}>{all && <option>All</option>}<option>Test</option><option>Live</option></select></Field>;
+const Mode = ({ value, onChange, all = false }) => <Field title="Payment mode"><select value={value} onChange={onChange} required>{!value && <option value="">Select mode</option>}{all && <option>All</option>}<option>Test</option><option>Live</option></select></Field>;
 
 function MerchantSettings({ cms, canEdit }) {
+  const toast = useToast();
   const request = useRequest();
   const [loaded, setLoaded] = useState(false);
   const [savedSettings, setSavedSettings] = useState(null);
   const [savedError, setSavedError] = useState('');
   const [confirmedSettings, setConfirmedSettings] = useState(false);
+  const [connectionMessage, setConnectionMessage] = useState('');
   const readSavedSettings = response => {
     const data = unwrapPaymentData(response);
     const saved = data?.settings ?? data?.merchantSettings ?? data;
-    if (!saved || typeof saved !== 'object' || Array.isArray(saved) || !saved.merchantName || (saved.success === false || saved.isSuccess === false)) throw new Error('Saved merchant settings could not be confirmed.');
-    return { merchantName: saved.merchantName, mode: saved.mode, isEnabled: saved.isEnabled === true, appId: saved.appId ?? '', credentialReference: saved.credentialReference ?? '' };
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved) || saved.success === false || saved.isSuccess === false) throw new Error('Saved merchant settings could not be confirmed.');
+    if (cms && typeof saved.exists !== 'boolean') throw new Error('The server did not return whether merchant settings exist.');
+    const mode = String(saved.mode ?? '').toLowerCase();
+    const credentials = saved.credentials ?? saved.Credentials ?? {};
+    return { exists: typeof saved.exists === 'boolean' ? saved.exists : Boolean(saved.merchantName), merchantName: saved.merchantName ?? '', provider: saved.provider ?? '', mode: mode === 'live' ? 'Live' : mode === 'test' ? 'Test' : '', isEnabled: saved.isEnabled === true, credentialConfigured: saved.credentialConfigured === true, isCredentialVerified: saved.isCredentialVerified === true, lastCredentialVerifiedAt: saved.lastCredentialVerifiedAt ?? '', credentialVerificationMessage: saved.credentialVerificationMessage ?? '', kycStatus: saved.kycStatus ?? '', appId: saved.appId ?? saved.AppId ?? saved.cashfreeAppId ?? saved.CashfreeAppId ?? credentials.appId ?? credentials.AppId ?? '' };
+  };
+  const applySavedSettings = saved => {
+    setSavedSettings(saved);
+    setForm(current => ({ ...current, merchantName: saved.merchantName, mode: saved.mode, isEnabled: saved.isEnabled, appId: saved.appId, secretKey: '' }));
+    setLoaded(saved.exists);
   };
   useEffect(() => {
     let active = true;
     setSavedSettings(null); setSavedError('');
     Promise.resolve().then(() => cms ? api.fetchCmsMerchantSettings() : api.fetchHospitalMerchantSettings()).then(response => {
       const saved = readSavedSettings(response);
-      if (active) setSavedSettings(saved);
+      if (active) {
+        setSavedSettings(saved);
+        if (cms) {
+          setForm(current => ({ ...current, merchantName: saved.merchantName, mode: saved.mode, isEnabled: saved.isEnabled, appId: saved.appId, secretKey: '' }));
+          setLoaded(saved.exists);
+        }
+      }
     }).catch(failure => { if (active) setSavedError(failure.status === 403
       ? 'Your account does not have permission to manage merchant settings. Contact your platform administrator.'
-      : 'Saved merchant settings are unavailable. Use Load merchant settings to retry.'); });
+      : failure.message || 'Saved merchant settings are unavailable. Use Load merchant settings to retry.'); });
     return () => { active = false; };
   }, [cms]);
-  const refreshSavedSettings = async expected => {
+  const refreshSavedSettings = async () => {
     try {
       const response = await (cms ? api.fetchCmsMerchantSettings() : api.fetchHospitalMerchantSettings());
       const saved = readSavedSettings(response);
-      setSavedSettings(saved);
-      if (['merchantName', 'mode', 'isEnabled', 'appId', 'credentialReference'].some(key => expected[key] !== undefined && saved[key] !== expected[key])) {
-        setSavedError('The server returned different saved details. Review them before submitting again.');
-        return false;
-      }
+      applySavedSettings(saved);
       setSavedError('');
       return true;
-    } catch { setSavedSettings(null); setSavedError('The save request completed, but saved details could not be reloaded. Refresh before submitting again.'); return false; }
+    } catch (failure) { setSavedSettings(null); setLoaded(false); setSavedError(failure.message || 'Saved details could not be reloaded. Refresh before submitting again.'); return false; }
   };
   const [form, setForm] = useState({ merchantName: '', mode: 'Test', isEnabled: false, credentialReference: '', appId: '', secretKey: '' });
   const [connection, setConnection] = useState({ credentialId: '', orderId: '' });
+  const replacingCredentials = Boolean(form.secretKey || (form.appId.trim() && form.appId.trim() !== String(savedSettings?.appId || '').trim()));
+  const canEnable = Boolean(savedSettings?.exists && savedSettings.credentialConfigured && savedSettings.isCredentialVerified && form.mode === savedSettings.mode && (form.mode !== 'Live' || String(savedSettings.kycStatus).toLowerCase() === 'approved') && !replacingCredentials);
+  const redactSecret = failure => {
+    if (!cms || !form.secretKey || !failure?.message?.includes(form.secretKey)) return failure;
+    return new Error(failure.message.split(form.secretKey).join('[redacted]'));
+  };
   const change = event => { setConfirmedSettings(false); setForm(current => ({ ...current, [event.target.name]: event.target.type === 'checkbox' ? event.target.checked : event.target.value })); };
   const load = () => request.run(async () => {
     const response = await (cms ? api.fetchCmsMerchantSettings() : api.fetchHospitalMerchantSettings());
     const data = unwrapPaymentData(response);
     const saved = data?.settings ?? data?.merchantSettings ?? data;
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('Merchant settings were not returned in a supported format.');
-    setForm({ merchantName: saved.merchantName ?? '', mode: saved.mode === 'Live' ? 'Live' : 'Test', isEnabled: saved.isEnabled === true, credentialReference: saved.credentialReference ?? '', appId: saved.appId ?? '', secretKey: '' });
-    setSavedSettings(readSavedSettings(response)); setSavedError('');
-    setLoaded(true); setConfirmedSettings(false);
+    applySavedSettings(readSavedSettings(response)); setSavedError('');
+    setConfirmedSettings(false);
     return response;
   });
   const loadCredentials = () => request.run(() => cms ? api.fetchCmsMerchantCredentials() : api.fetchHospitalMerchantCredentials());
   const create = () => request.run(async () => {
     if (!canEdit || !confirmedSettings) throw new Error('Confirm the merchant details before saving.');
-    const body = merchantSettingsCreateBody(form);
+    if (cms && savedSettings?.exists) throw new Error('Merchant settings already exist. Use Save merchant settings to update them.');
+    const body = cms ? { merchantName: String(form.merchantName || '').trim(), mode: form.mode, appId: String(form.appId || '').trim(), secretKey: String(form.secretKey || '').trim() } : merchantSettingsCreateBody(form);
+    if (cms && !['Test', 'Live'].includes(body.mode)) throw new Error('Select Test or Live mode.');
+    if (!body.merchantName || !body.appId || !body.secretKey) throw new Error('Enter the merchant name, Cashfree App ID and Secret Key.');
     try {
       const response = await (cms ? api.createCmsMerchantSettings(body) : api.createHospitalMerchantSettings(body));
       const value = unwrapPaymentData(response);
       if (value?.success === false || value?.isSuccess === false) throw new Error(value.message || 'Merchant settings were not saved.');
       setLoaded(true); setConfirmedSettings(false);
-      const verified = await refreshSavedSettings(body);
+      const verified = await refreshSavedSettings();
+      if (cms) toast.success(verified ? 'Payment settings saved successfully.' : 'Payment settings saved. Refresh merchant status to confirm.');
       return { message: verified ? 'Merchant settings saved and confirmed.' : 'Save accepted; reload confirmation is pending.' };
-    }
+    } catch (failure) { throw redactSecret(failure); }
     finally { setForm(current => ({ ...current, secretKey: '' })); }
+  });
+  const save = event => {
+    event.preventDefault();
+    request.run(async () => {
+      if (!canEdit || !confirmedSettings) throw new Error('Confirm the merchant details before saving.');
+      if (cms && !savedSettings?.exists) throw new Error('Merchant settings do not exist yet. Use Create merchant settings first.');
+      const body = cms ? {
+        merchantName: String(form.merchantName || '').trim(), mode: form.mode,
+        isEnabled: replacingCredentials || form.mode !== savedSettings?.mode ? false : Boolean(form.isEnabled),
+        ...(replacingCredentials ? { appId: form.appId.trim(), secretKey: form.secretKey } : {}),
+      } : merchantSettingsBody(form);
+      if (!body.merchantName) throw new Error('Enter a merchant name.');
+      if (cms && !['Test', 'Live'].includes(body.mode)) throw new Error('Select Test or Live mode.');
+      if (replacingCredentials && (!form.appId.trim() || !form.secretKey)) throw new Error('Enter both the Cashfree App ID and Secret Key to replace credentials.');
+      try {
+        const response = await (cms ? api.saveCmsMerchantSettings(body) : api.saveHospitalMerchantSettings(body));
+        const value = unwrapPaymentData(response);
+        if (value?.success === false || value?.isSuccess === false) throw new Error(value.message || 'Merchant settings were not saved.');
+        setConfirmedSettings(false);
+        const verified = await refreshSavedSettings();
+        if (cms) toast.success(verified ? 'Payment settings saved successfully.' : 'Payment settings saved. Refresh merchant status to confirm.');
+        return { message: verified ? 'Merchant settings saved and confirmed.' : 'Save accepted; reload confirmation is pending.' };
+      } catch (failure) { throw redactSecret(failure); }
+      finally { setForm(current => ({ ...current, secretKey: '' })); }
+    });
+  };
+  const testConnection = () => request.run(async () => {
+    if (!canEdit) throw new Error('You do not have permission to test merchant credentials.');
+    if (!savedSettings?.exists) throw new Error('Save merchant settings before testing the connection.');
+    if (cms && !['Test', 'Live'].includes(savedSettings.mode)) throw new Error('The saved merchant mode is unavailable. Reload merchant settings before testing.');
+    const response = await api.testMerchantConnection(cms, cms
+      ? { mode: savedSettings.mode }
+      : { mode: form.mode, credentialId: Number(positiveRecordId(connection.credentialId, 'Credential ID')), orderId: connection.orderId.trim() });
+    const value = unwrapPaymentData(response);
+    if (cms && value?.isVerified !== true) throw new Error(value?.message || 'Cashfree credentials could not be verified.');
+    if (cms) await refreshSavedSettings();
+    if (cms) {
+      setConnectionMessage(value.message || 'Cashfree credentials verified.');
+      toast.success('Cashfree credentials verified.');
+    }
+    return cms ? { records: [{ isVerified: value.isVerified, message: value.message || 'Cashfree credentials verified.' }] } : response;
   });
   const remove = () => request.run(async () => {
     if (!window.confirm('Delete saved merchant settings and credentials?')) throw new Error('Deletion cancelled.');
@@ -134,45 +198,45 @@ function MerchantSettings({ cms, canEdit }) {
   return <>
     {<section className="payment-method-setup-form" aria-label="Saved merchant payment settings">
       <h3>Saved merchant payment settings</h3>
-      {savedSettings && <dl><dt>Merchant</dt><dd>{savedSettings.merchantName}</dd><dt>Gateway</dt><dd>Cashfree</dd><dt>Mode</dt><dd>{savedSettings.mode}</dd><dt>Enabled</dt><dd>{savedSettings.isEnabled ? 'Yes' : 'No'}</dd><dt>App ID</dt><dd>{savedSettings.appId || 'Not returned'}</dd></dl>}
+      {savedSettings && (cms ? <dl>
+        <dt>Merchant</dt><dd>{savedSettings.merchantName || 'Not configured'}</dd>
+        <dt>Gateway</dt><dd>{savedSettings.provider || 'Not available'}</dd><dt>Current Mode</dt><dd>{savedSettings.mode || 'Not available'}</dd>
+        <dt>Credentials</dt><dd>{savedSettings.credentialConfigured ? 'Configured' : 'Not Configured'}</dd>
+        <dt>Credential verification</dt><dd>{savedSettings.isCredentialVerified ? 'Verified' : 'Not Verified'}</dd>
+        <dt>Payments</dt><dd>{savedSettings.isEnabled ? 'Enabled' : 'Disabled'}</dd>
+        <dt>Last verified</dt><dd>{formatUtcDateTimeIST(savedSettings.lastCredentialVerifiedAt, 'Not available')}</dd>
+        <dt>Verification message</dt><dd>{savedSettings.credentialVerificationMessage || 'Not available'}</dd>
+        <dt>KYC status</dt><dd>{savedSettings.kycStatus || 'Not available'}</dd>
+      </dl> : <dl><dt>Merchant</dt><dd>{savedSettings.merchantName}</dd><dt>Gateway</dt><dd>Cashfree</dd><dt>Mode</dt><dd>{savedSettings.mode}</dd><dt>Enabled</dt><dd>{savedSettings.isEnabled ? 'Yes' : 'No'}</dd><dt>App ID</dt><dd>{savedSettings.appId || 'Not returned'}</dd></dl>)}
       {savedError && <p>{savedError}</p>}
     </section>}
     {<details open className="payment-method-setup-form"><summary>Cashfree merchant configuration</summary>
       <p>Load the saved Cashfree credentials before editing. Leave secret fields empty to retain existing credentials.</p>
       <button type="button" onClick={load} disabled={request.busy}>Load merchant settings</button>
       <button type="button" onClick={loadCredentials} disabled={request.busy}>Load credential status</button>
-    <form onSubmit={event => { event.preventDefault(); request.run(async () => {
-      if (!canEdit || !confirmedSettings) throw new Error('Confirm the merchant details before saving.');
-      const body = merchantSettingsBody(form);
-      try {
-        const response = await (cms ? api.saveCmsMerchantSettings(body) : api.saveHospitalMerchantSettings(body));
-        const value = unwrapPaymentData(response);
-        if (value?.success === false || value?.isSuccess === false) throw new Error(value.message || 'Merchant settings were not saved.');
-        setConfirmedSettings(false);
-        const verified = await refreshSavedSettings(body);
-        return { message: verified ? 'Merchant settings saved and confirmed.' : 'Save accepted; reload confirmation is pending.' };
-      }
-      finally { setForm(current => ({ ...current, secretKey: '' })); }
-    }); }}>
+    <form autoComplete="off" onSubmit={save}>
       <fieldset disabled={!canEdit || request.busy}>
         <div className="payment-api-grid">
-          <Field title="Merchant name"><input name="merchantName" value={form.merchantName} onChange={change} maxLength={150} required /></Field>
-          <Mode value={form.mode} onChange={event => { setConfirmedSettings(false); setForm(current => ({ ...current, mode: event.target.value, appId: '', secretKey: '' })); }} />
-          <Field title="Credential reference (optional)"><input name="credentialReference" value={form.credentialReference} onChange={change} maxLength={200} /></Field>
-          <Field title="Cashfree App ID"><input name="appId" value={form.appId} onChange={change} maxLength={200} autoComplete="off" /></Field>
-          <Field title="Cashfree Secret Key"><input name="secretKey" type="password" value={form.secretKey} onChange={change} autoComplete="new-password" /></Field>
+          <Field title={cms ? 'Merchant Name' : 'Merchant name'}><input name="merchantName" value={form.merchantName} onChange={change} maxLength={150} autoComplete="off" required /></Field>
+          <Mode value={form.mode} onChange={event => { setConfirmedSettings(false); setForm(current => ({ ...current, mode: event.target.value, isEnabled: cms ? false : current.isEnabled, appId: '', secretKey: '' })); }} />
+          {!cms && <Field title="Credential reference (optional)"><input name="credentialReference" value={form.credentialReference} onChange={change} maxLength={200} /></Field>}
+          <Field title="Cashfree App ID"><input name="cashfree-app-id" value={form.appId} onChange={event => { setConfirmedSettings(false); setForm(current => ({ ...current, appId: event.target.value })); }} maxLength={200} autoComplete="off" /></Field>
+          <Field title="Cashfree Secret Key"><input name="cashfree-secret-key" type="password" value={form.secretKey} onChange={event => { setConfirmedSettings(false); setForm(current => ({ ...current, secretKey: event.target.value })); }} autoComplete="new-password" /></Field>
         </div>
-        <label className="payment-api-check"><input type="checkbox" name="isEnabled" checked={form.isEnabled} onChange={change} />Enable this merchant mode</label>
+        {cms ? <Field title="Status"><select name="isEnabled" value={form.isEnabled ? 'Enabled' : 'Disabled'} onChange={event => { setConfirmedSettings(false); setForm(current => ({ ...current, isEnabled: event.target.value === 'Enabled' })); }}><option value="Disabled">Disabled</option><option value="Enabled" disabled={!canEnable}>Enabled</option></select></Field> : <label className="payment-api-check"><input type="checkbox" name="isEnabled" checked={form.isEnabled} onChange={change} />Enable this merchant mode</label>}
         <label className="payment-api-check"><input type="checkbox" checked={confirmedSettings} onChange={event => setConfirmedSettings(event.target.checked)} />I confirm these merchant payment details</label>
-        <button type="button" disabled={!canEdit || request.busy || !confirmedSettings} onClick={create}>Create merchant settings</button>
-        <button type="submit" disabled={!loaded || !confirmedSettings}>Save merchant settings</button>
+        {savedSettings?.exists === false ? <button type="button" disabled={!canEdit || request.busy || !confirmedSettings} onClick={create}>Create merchant settings</button> : savedSettings?.exists === true ? <button type="submit" disabled={!canEdit || request.busy || !loaded || !confirmedSettings}>Save merchant settings</button> : null}
       </fieldset>
     </form>
-    <form onSubmit={event => { event.preventDefault(); request.run(() => api.testMerchantConnection(cms, { mode: form.mode, credentialId: Number(positiveRecordId(connection.credentialId, 'Credential ID')), orderId: connection.orderId.trim() })); }}>
+    {cms ? <div>
+      <h3>Verify saved credentials</h3><p>Automatically verify saved Cashfree credentials in the selected payment environment.</p>
+      {connectionMessage && <p role="status">{connectionMessage}</p>}
+      <button disabled={!canEdit || request.busy || !savedSettings?.exists || !['Test', 'Live'].includes(savedSettings?.mode)} type="button" onClick={() => { setConnectionMessage(''); testConnection(); }}>{request.busy ? 'Testing connection...' : 'Test Connection'}</button>
+    </div> : <form onSubmit={event => { event.preventDefault(); testConnection(); }}>
       <h3>Verify saved credentials</h3><p>Test an existing Cashfree order in the selected {form.mode} environment.</p>
       <div className="payment-api-grid"><RecordId title="Credential ID" value={connection.credentialId} onChange={event => setConnection(current => ({ ...current, credentialId: event.target.value }))} /><Field title="Cashfree order ID"><input required value={connection.orderId} onChange={event => setConnection(current => ({ ...current, orderId: event.target.value }))} /></Field></div>
       <button disabled={!canEdit || request.busy} type="submit">Test connection</button>
-    </form>
+    </form>}
     <button type="button" disabled={!canEdit || !loaded || request.busy} onClick={remove}>Delete merchant settings</button>
     </details>}
     <RequestStatus request={request} />
@@ -514,10 +578,11 @@ function Disputes({ cms, canEdit }) {
   </details>;
 }
 
-export default function PaymentAdministration({ scope = 'hospital', canEdit = false, initialSection }) {
+export default function PaymentAdministration({ scope = 'hospital', canEdit = false, initialSection, settingsOnly = false }) {
   const cms = scope === 'cms';
   const [section, setSection] = useState(['reports', 'collections', 'recovery', 'disputes', 'operations'].includes(initialSection) ? initialSection : 'merchant');
   return <section className="payment-api-panel" aria-label={cms ? 'CMS payment administration' : 'Hospital payment administration'}>
+    {settingsOnly ? <><h2>Payment Settings</h2><MerchantSettings cms={cms} canEdit={canEdit} /></> : <>
     <h2>{cms ? 'CMS subscription payments' : 'Payment methods and merchant details'}</h2>
     <p>{cms ? 'Paste your Cashfree App ID and Secret Key in Cashfree merchant configuration below to collect subscription payments. Choose Test mode for sandbox credentials.' : 'Manage merchant payment settings here. Payment history is available on its own tab.'}</p>
     {!canEdit && <p>You have view-only access. Payment changes require the appropriate account permissions.</p>}
@@ -530,5 +595,6 @@ export default function PaymentAdministration({ scope = 'hospital', canEdit = fa
       {cms && section === 'operations' && <Refunds cms={cms} canEdit={canEdit} />}
       <div hidden={section !== 'operations'}><PaymentOperations cms={cms} canEdit={canEdit} /></div>
     </div>
+    </>}
   </section>;
 }

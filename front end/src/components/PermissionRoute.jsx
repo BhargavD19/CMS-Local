@@ -6,6 +6,7 @@ import { getLabProfile } from "../Lab/labSession";
 import { getNurseProfile } from "../Nurse/nurseSession";
 import { getReceptionistProfile } from "../Recepitionist/receptionSession";
 import { getLoggedInDoctor } from "../doctors/utils/doctorSession";
+import { getStoredHospitalId } from "../utils/branchApi.jsx";
 import {
   hasAnyModulePermission,
   hasAnySavedModulePermissions,
@@ -95,7 +96,9 @@ function PermissionRoute({ roleType, module, children }) {
   const profile = useMemo(() => getPermissionProfile(roleType), [roleType]);
   const { loading: permissionsLoading } = useRolePermissionsSync(profile);
   const needsLab = roleType === "admin" && isLabModule(module);
+  const needsActiveSubscription = roleType === "admin" && module === "Dashboard" && Boolean(getStoredHospitalId());
   const [labAccess, setLabAccess] = useState(null);
+  const [dashboardSubscriptionActive, setDashboardSubscriptionActive] = useState(null);
   useEffect(() => {
     let active = true;
     setLabAccess(null);
@@ -104,6 +107,22 @@ function PermissionRoute({ roleType, module, children }) {
     }).catch(() => { if (active) setLabAccess(false); });
     return () => { active = false; };
   }, [needsLab, module]);
+  useEffect(() => {
+    let active = true;
+    if (!needsActiveSubscription) {
+      setDashboardSubscriptionActive(null);
+      return undefined;
+    }
+    setDashboardSubscriptionActive(null);
+    fetchMySubscription().then((subscription) => {
+      if (active) setDashboardSubscriptionActive(String(subscription?.status || "").trim().toLowerCase() === "active");
+    }).catch(() => {
+      if (active) setDashboardSubscriptionActive(false);
+    });
+    return () => { active = false; };
+  }, [needsActiveSubscription]);
+  if (needsActiveSubscription && dashboardSubscriptionActive === null) return <div className="app-route-loading">Loading...</div>;
+  if (needsActiveSubscription && !dashboardSubscriptionActive) return <Navigate to="/subscription" replace />;
   if (needsLab && labAccess === null) return <div className="app-route-loading">Loading...</div>;
   if (needsLab && !labAccess) return <Navigate to="/subscription" replace />;
 

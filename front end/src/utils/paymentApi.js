@@ -261,6 +261,7 @@ export const fetchHospitalPaymentOrder = (localOrderId) => paymentApi('GET hospi
 export const verifyHospitalPayment = (body) => paymentApi('POST hospital-payments/verify', { body });
 export const reconcileHospitalRefund = (refundId) => paymentApi('POST hospital-payments/refunds/{refundId}/reconcile', { params: { refundId } });
 export const createCmsPaymentOrder = (purchaseId) => paymentApi('POST cms/subscription-payments/create-order/{purchaseId}', { params: { purchaseId } });
+export const resumeCmsSubscriptionPayment = (purchaseId) => paymentApi('POST cms/subscription-payments/{purchaseId}/resume', { params: { purchaseId } });
 export const verifyCmsPayment = (body) => paymentApi('POST cms/subscription-payments/verify', { body });
 export const fetchCmsPaymentStatus = (purchaseId) => paymentApi('GET cms/subscription-payments/{purchaseId}/status', { params: { purchaseId } });
 export const reconcileCmsRefund = (refundId) => paymentApi('POST cms/subscription-payments/refunds/{refundId}/reconcile', { params: { refundId } });

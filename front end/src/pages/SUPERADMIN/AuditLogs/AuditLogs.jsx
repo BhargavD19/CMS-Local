@@ -705,17 +705,6 @@ function AuditLogs() {
       },
     },
     {
-      key: "ipAddress",
-      label: "IP Address",
-      width: "minmax(180px, 1.1fr)",
-      cellClassName: "sa-table-cell--nowrap",
-      render: (row) => (
-        <span title={row.ipAddress || ""} className="sa-table-text-overflow">
-          {row.ipAddress || "-"}
-        </span>
-      ),
-    },
-    {
       key: "isLoginActivity",
       label: "Login",
       width: "56px",

@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { registerAdmin, verifyAdminRegistrationOtp, resendAdminRegistrationOtp } from '../../utils/paymentApi';
 import { unwrapPaymentData } from '../../utils/paymentApi';
@@ -12,6 +13,7 @@ export default function AdminRegistration({ standalone = false, returnTo }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const lock = useRef(false);
   const change = event => setForm(current => ({ ...current, [event.target.name]: event.target.value }));
   const perform = async action => {
@@ -55,7 +57,7 @@ export default function AdminRegistration({ standalone = false, returnTo }) {
             <label>Registration email<input name="email" type="email" value={form.email} onChange={change} maxLength={200} autoComplete="email" required /></label>
             {stage === 'register' ? <>
               <label>Mobile number<input name="mobileNumber" type="tel" value={form.mobileNumber} onChange={change} pattern="[6-9][0-9]{9}" maxLength={10} autoComplete="tel-national" required /></label>
-              <label>Registration password<input name="password" type="password" value={form.password} onChange={change} maxLength={100} autoComplete="new-password" required /></label>
+              <label>Registration password<span className="payment-password-field"><input name="password" type={showPassword ? 'text' : 'password'} value={form.password} onChange={change} maxLength={100} autoComplete="new-password" required /><button className="payment-password-toggle" type="button" aria-label={showPassword ? 'Hide registration password' : 'Show registration password'} aria-pressed={showPassword} onMouseDown={event => event.preventDefault()} onClick={() => setShowPassword(current => !current)}>{showPassword ? <Eye size={18} /> : <EyeOff size={18} />}</button></span></label>
             </> : <label>Registration OTP<input name="otp" value={form.otp} onChange={change} inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required /></label>}
           </div>
           <div className="payment-api-actions">

@@ -3,6 +3,7 @@ import DatePickerField from "../../components/DatePickerField";
 import { Activity, ArrowLeft, CalendarDays, CheckCircle, CreditCard, Edit3, Eye, FileText, FlaskConical, History, Minus, Pill, Plus, Printer, Receipt, RefreshCw, ShieldCheck, Sparkles, Stethoscope, Thermometer, Trash2 } from "lucide-react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { PaymentStatusBadge, PaidStamp, formatPaidDateTime } from "../../components/PaymentStatus";
+import { formatUtcDateTimeIST } from "../../utils/dateTimeFormat";
 import { ActionsGroup } from "../../components/ActionsGroup";
 import {
   InvoicePaymentCheckout,
@@ -630,23 +631,8 @@ const printServiceInvoice = ({
   paymentInstructions = null,
 }) => {
   const invoiceNo = providedInvoiceNo || createInvoiceNo(type === "pharmacy" ? "PH" : "DT");
-  const createdDate = createdAt ? new Date(createdAt) : new Date();
-  const invoiceDate = createdDate.toLocaleString("en-IN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  });
-  const printDate = new Date().toLocaleString("en-IN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  });
+  const invoiceDate = formatUtcDateTimeIST(createdAt || new Date());
+  const printDate = formatUtcDateTimeIST(new Date());
   const invoicePaymentStatus = String(paymentStatus || "Draft").trim();
   const isInvoicePaid = invoicePaymentStatus.toLowerCase() === "paid";
   const title = type === "pharmacy" ? "Pharmacy GST Invoice" : "Diagnostic Test GST Invoice";
@@ -3256,14 +3242,7 @@ function ReceptionBilling() {
       selectedAppointment?.Doctor?.Department ||
       "-";
     const invoiceDate = formatInvoiceDate(getInvoiceDate(activeInvoice));
-    const printDate = new Date().toLocaleString("en-IN", {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: true,
-    });
+    const printDate = formatUtcDateTimeIST(new Date());
     const branding = getClinicInvoiceBranding({ clinicId, clinicName });
     const logoUrl = branding.logoUrl;
     const headerTitle = branding.headerTitle || clinicName;
@@ -4045,7 +4024,7 @@ function ReceptionBilling() {
                                 <span>{payment.paymentMethod || payment.PaymentMethod || payment.method || payment.Method || "Payment"}</span>
                                 <span>{String(payment.paymentStatus || payment.PaymentStatus || payment.status || payment.Status || "-")}</span>
                                 <span>{formatCurrency(readAmount(payment, ["amount", "Amount", "paidAmount", "PaidAmount", "paymentAmount", "PaymentAmount"], 0))}</span>
-                                <span>{payment.paidDate || payment.PaidDate || payment.createdAt || payment.CreatedAt || payment.paymentDate || payment.PaymentDate || "-"}</span>
+                                <span>{formatUtcDateTimeIST(payment.paidDate || payment.PaidDate || payment.createdAt || payment.CreatedAt || payment.paymentDate || payment.PaymentDate)}</span>
                                 <span>{payment.transactionId || payment.TransactionId || payment.reference || payment.Reference || "-"}</span>
                               </div>
                             ))}

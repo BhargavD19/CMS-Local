@@ -14,6 +14,7 @@ import Header from "../../../components/superadmin/Header";
 import DataTable from "../../../components/superadmin/DataTable";
 import SearchFilter from "../../../components/superadmin/SearchFilter";
 import { fetchAuditLogs, fetchLoginHistory } from "../../SUPERADMIN/superAdminApi";
+import { formatUtcDateTimeIST } from "../../../utils/dateTimeFormat";
 
 const views = [
   { key: "all", label: "All Audit Logs" },
@@ -86,13 +87,7 @@ const parseAuditDate = (value) => {
 };
 
 const formatDateTime = (value) => {
-  const date = parseAuditDate(value);
-  if (Number.isNaN(date.getTime())) return String(value || "-");
-  return date.toLocaleString("en-IN", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "Asia/Kolkata",
-  });
+  return formatUtcDateTimeIST(value, String(value || "-"));
 };
 
 const isWithinDateRange = (row, startDate, endDate) => {
@@ -182,7 +177,6 @@ function AdminAuditLogs() {
     },
     { key: "email", label: "Email Address", width: "minmax(180px, 1fr)", render: (row) => row.email || row.userEmail || "-" },
     { key: "action", label: "Action", width: "120px", align: "center", render: (row) => <span className={`sa-audit-pill sa-audit-pill--${getActionTone(getActionLabel(row))}`}>{getActionLabel(row)}</span> },
-    { key: "ipAddress", label: "IP Address", width: "120px", render: (row) => row.ipAddress || row.raw?.ipAddress || "-" },
     { key: "login", label: "Login", width: "90px", align: "center", render: (row) => <span className={`sa-audit-login ${row.isLoginActivity || getActionLabel(row) === "Login" ? "is-yes" : "is-no"}`}>{row.isLoginActivity || getActionLabel(row) === "Login" ? "Yes" : "No"}</span> },
     { key: "timestamp", label: "Timestamp", width: "170px", render: (row) => formatDateTime(getRowDateValue(row)) },
     {

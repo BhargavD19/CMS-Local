@@ -1,36 +1,8 @@
 import React from "react";
+import { formatUtcDateTimeIST } from "../utils/dateTimeFormat";
 
 export const formatPaidDateTime = (value) => {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value);
-
-  const months = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sept",
-    "Oct",
-    "Nov",
-    "Dec",
-  ];
-  const day = String(date.getDate()).padStart(2, "0");
-  const month = months[date.getMonth()];
-  const year = date.getFullYear();
-
-  let hours = date.getHours();
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  const ampm = hours >= 12 ? "PM" : "AM";
-  hours = hours % 12;
-  hours = hours ? hours : 12;
-  const formattedHours = String(hours).padStart(2, "0");
-
-  return `${day} ${month} ${year}, ${formattedHours}:${minutes} ${ampm}`;
+  return formatUtcDateTimeIST(value, "");
 };
 
 export const PaymentStatusBadge = ({ status = "Paid", className = "" }) => {
