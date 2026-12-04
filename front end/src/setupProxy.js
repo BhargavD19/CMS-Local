@@ -1,7 +1,7 @@
 const { createProxyMiddleware } = require('http-proxy-middleware');
 
 const API_PROXY_TARGET =
-  process.env.REACT_APP_API_PROXY_TARGET || process.env.REACT_APP_API_BASE_URL || 'https://countable-ligament-shorty.ngrok-free.dev';
+  process.env.REACT_APP_API_PROXY_TARGET || process.env.REACT_APP_API_BASE_URL || 'https://tracked-implied-ranked-consent.trycloudflare.com';
 
 module.exports = function(app) {
   // The existing proxy file also supplies Vite configuration.
