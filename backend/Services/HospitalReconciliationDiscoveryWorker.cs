@@ -1,0 +1,492 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using AuthDemo.Data;
+using AuthDemo.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace AuthDemo.Services;
+
+/// <summary>
+/// Discovers unresolved hospital Cashfree payments and, only when explicitly enabled,
+/// invokes the verified payment recovery executor in small sequential batches.
+/// No new payments or refunds are created by this worker.
+/// Discovers successful order payments, including order-backed dynamic QR.
+/// Discovers hosted Cashfree links in a separate bounded batch.
+/// Legacy standalone QR records are not automatically allocated.
+/// </summary>
+public sealed class HospitalReconciliationDiscoveryWorker : BackgroundService
+{
+    private readonly IServiceScopeFactory _scopes;
+    private readonly IConfiguration _config;
+    private readonly ILogger<HospitalReconciliationDiscoveryWorker> _logger;
+
+    private sealed record Candidate(int HospitalId, string Source, long SourceId,
+        string PaymentId, DateTime CreatedAtUtc, string Mode);
+
+    private long _discoveryCursor;
+    private long _linkDiscoveryCursor;
+
+    public HospitalReconciliationDiscoveryWorker(
+        IServiceScopeFactory scopes,
+        IConfiguration config,
+        ILogger<HospitalReconciliationDiscoveryWorker> logger)
+    {
+        _scopes = scopes;
+        _config = config;
+        _logger = logger;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        if (!_config.GetValue<bool>("HospitalReconciliationWorker:Enabled"))
+        {
+            _logger.LogInformation("Hospital reconciliation worker is disabled.");
+            return;
+        }
+
+        var intervalMinutes = Math.Clamp(
+            _config.GetValue("HospitalReconciliationWorker:IntervalMinutes", 30), 5, 1440);
+        var automatic = _config.GetValue<bool>(
+            "HospitalPaymentRecovery:AutomaticAllocationEnabled");
+
+        _logger.LogWarning(
+            "Hospital reconciliation worker started. Automatic allocation enabled={Automatic}",
+            automatic);
+
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(intervalMinutes));
+        try
+        {
+            do
+            {
+                try
+                {
+                    await RunIterationAsync(stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Hospital reconciliation iteration failed.");
+                }
+            }
+            while (_config.GetValue<bool>("HospitalReconciliationWorker:Enabled") &&
+                await timer.WaitForNextTickAsync(stoppingToken));
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Normal shutdown.
+        }
+    }
+
+    // Resolve the allowed environment from the actual database connection.
+    // A partially configured or mismatched sandbox target must fail closed.
+    private string? AllowedMode(AppDbContext db)
+    {
+        var server = _config["Payments:SandboxIsolation:Server"]?.Trim();
+        var database = _config["Payments:SandboxIsolation:Database"]?.Trim();
+        var hasServer = !string.IsNullOrWhiteSpace(server);
+        var hasDatabase = !string.IsNullOrWhiteSpace(database);
+        if (hasServer != hasDatabase) return null;
+        if (!hasServer) return "Live";
+        var connection = db.Database.GetDbConnection();
+        return string.Equals(connection.DataSource, server, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(connection.Database, database, StringComparison.OrdinalIgnoreCase)
+            ? "Test" : null;
+    }
+
+    private static string? ReadId(JsonElement source, string name)
+    {
+        if (source.ValueKind != JsonValueKind.Object || !source.TryGetProperty(name, out var value)) return null;
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.Number => value.GetRawText(),
+            _ => null
+        };
+    }
+
+    private static bool HasAmount(JsonElement source, string name, decimal expected) =>
+        source.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number &&
+        value.TryGetDecimal(out var amount) && amount == expected;
+
+    // Separate opt-in for hosted links; discovery never creates a new payment.
+    private bool LinkAllocationEnabled() =>
+        _config.GetValue<bool>("HospitalReconciliationWorker:Enabled") &&
+        _config.GetValue<bool>("HospitalPaymentRecovery:AutomaticAllocationEnabled") &&
+        _config.GetValue<bool>("HospitalReconciliationWorker:PaymentLinkRecoveryEnabled");
+
+    private async Task DiscoverLinksAsync(AppDbContext db, DateTime cutoff,
+        int limit, string allowedMode, CancellationToken ct)
+    {
+        if (!_config.GetValue<bool>("HospitalReconciliationWorker:PaymentLinkRecoveryEnabled"))
+            return;
+
+        var eligible = db.HospitalPaymentLinks.AsNoTracking().Where(x =>
+            x.CreatedAtUtc <= cutoff && x.HospitalId > 0 &&
+            x.Provider == "Cashfree" && x.CashfreeCredentialId > 0 &&
+            x.GatewayLinkId != null && x.GatewayLinkId != "" &&
+            x.Amount > 0m && x.Currency == "INR" &&
+            x.Mode == allowedMode &&
+            !x.RequiresManualReview &&
+            (x.Status == "Creating" || x.Status == "Active" ||
+             x.Status == "Expired" || x.Status == "Failed"));
+
+        var links = await eligible.Where(x => x.Id > _linkDiscoveryCursor)
+            .OrderBy(x => x.Id).Take(limit).ToListAsync(ct);
+        if (links.Count == 0)
+        {
+            _linkDiscoveryCursor = 0;
+            links = await eligible.OrderBy(x => x.Id).Take(limit).ToListAsync(ct);
+        }
+
+        foreach (var link in links)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!_config.GetValue<bool>("HospitalReconciliationWorker:Enabled") ||
+                !_config.GetValue<bool>("HospitalReconciliationWorker:PaymentLinkRecoveryEnabled")) break;
+            _linkDiscoveryCursor = link.Id;
+            if (AllowedMode(db) != link.Mode) break;
+            try
+            {
+                await using var itemScope = _scopes.CreateAsyncScope();
+                var gateway = itemScope.ServiceProvider.GetRequiredService<HospitalCashfreeGatewayService>();
+                using var lookup = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                lookup.CancelAfter(TimeSpan.FromSeconds(45));
+                var verified = await gateway.VerifyPaymentLinkPaymentAsync(link.HospitalId,
+                    link.Mode!, link.GatewayLinkId!, link.Amount!.Value,
+                    link.CashfreeCredentialId!.Value, lookup.Token);
+                if (verified == null) continue;
+                if (verified.Amount != link.Amount || verified.Currency != "INR" ||
+                    string.IsNullOrWhiteSpace(verified.GatewayPaymentId) ||
+                    string.IsNullOrWhiteSpace(verified.GatewayOrderId) ||
+                    (link.GatewayPaymentId != null && link.GatewayPaymentId != verified.GatewayPaymentId) ||
+                    (link.GatewayOrderId != null && link.GatewayOrderId != verified.GatewayOrderId))
+                {
+                    _logger.LogWarning("Hosted link payment identity mismatch. LinkId={LinkId}", link.Id);
+                    continue;
+                }
+                if (await db.HospitalPaymentLinks.AsNoTracking().AnyAsync(x => x.Id != link.Id &&
+                    (x.GatewayPaymentId == verified.GatewayPaymentId || x.GatewayOrderId == verified.GatewayOrderId), ct) ||
+                    await db.HospitalPaymentQrs.AsNoTracking().AnyAsync(x => x.GatewayPaymentId == verified.GatewayPaymentId, ct) ||
+                    await db.HospitalPaymentOrders.AsNoTracking().AnyAsync(x =>
+                        (x.GatewayPaymentId == verified.GatewayPaymentId || x.GatewayOrderId == verified.GatewayOrderId) &&
+                        (!link.HospitalPaymentOrderId.HasValue || x.Id != link.HospitalPaymentOrderId.Value), ct))
+                {
+                    _logger.LogWarning("Conflicting hosted link payment mapping. LinkId={LinkId}", link.Id);
+                    continue;
+                }
+                if (!LinkAllocationEnabled() || AllowedMode(db) != link.Mode)
+                {
+                    _logger.LogInformation("Verified hosted link found in discovery-only mode. LinkId={LinkId}", link.Id);
+                    continue;
+                }
+                // The link service re-verifies and owns mapping, allocation and finalization.
+                // Never create or cancel a hosted link from recovery.
+                var service = itemScope.ServiceProvider.GetRequiredService<HospitalPaymentLinkService>();
+                using var recoveryTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                recoveryTimeout.CancelAfter(TimeSpan.FromMinutes(2));
+                var result = await service.ReconcileAsync(link.HospitalId, link.Id, recoveryTimeout.Token);
+                var statusCode = result is ObjectResult obj ? obj.StatusCode ?? 200 :
+                    result is StatusCodeResult status ? status.StatusCode : 500;
+                // HTTP status alone is not proof of allocation; read persisted final state.
+                var confirmed = await db.HospitalPaymentLinks.AsNoTracking().AnyAsync(x =>
+                    x.Id == link.Id && x.HospitalId == link.HospitalId && x.Status == "Paid" &&
+                    x.Mode == link.Mode && x.CashfreeCredentialId == link.CashfreeCredentialId &&
+                    x.GatewayPaymentId == verified.GatewayPaymentId && x.PaidAmount == link.Amount &&
+                    x.HospitalPaymentTransactionId > 0 && x.PaidAtUtc != null, ct);
+                _logger.LogInformation("Hosted link recovery checked. HospitalId={HospitalId}, LinkId={LinkId}, HttpStatus={HttpStatus}, LocalPaidState={LocalPaidState}",
+                    link.HospitalId, link.Id, statusCode, confirmed);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Hosted link recovery incomplete. HospitalId={HospitalId}, LinkId={LinkId}", link.HospitalId, link.Id);
+            }
+        }
+    }
+
+    private async Task RunIterationAsync(CancellationToken ct)
+    {
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        // A SQL Server session lease prevents overlapping worker iterations
+        // across application instances sharing the same database.
+        await db.Database.OpenConnectionAsync(ct);
+        var connection = db.Database.GetDbConnection();
+        var acquired = false;
+        try
+        {
+            await using (var command = connection.CreateCommand())
+            {
+                command.CommandText = @"
+DECLARE @result INT;
+EXEC @result = sp_getapplock
+    @Resource = N'Adminclinic:HospitalReconciliationDiscovery:v1',
+    @LockMode = N'Exclusive',
+    @LockOwner = N'Session',
+    @LockTimeout = 0;
+SELECT @result;";
+                acquired = Convert.ToInt32(await command.ExecuteScalarAsync(ct)) >= 0;
+            }
+
+            if (!acquired)
+            {
+                _logger.LogInformation("Another reconciliation worker holds the lease.");
+                return;
+            }
+
+            if (!_config.GetValue<bool>("HospitalReconciliationWorker:Enabled")) return;
+
+            var allowedMode = AllowedMode(db);
+            if (allowedMode == null)
+            {
+                _logger.LogWarning("Hospital reconciliation skipped: sandbox database configuration is incomplete or mismatched.");
+                return;
+            }
+
+            var minimumAge = Math.Clamp(
+                _config.GetValue("HospitalReconciliationWorker:MinimumAgeMinutes", 15),
+                1, 1440);
+            var cutoff = DateTime.UtcNow.AddMinutes(-minimumAge);
+            var limit = Math.Clamp(
+                _config.GetValue("HospitalReconciliationWorker:BatchSize", 10), 1, 25);
+
+            // Link-owned orders must be finalized by the link service, not the
+            // independent order scanner. Run a separate bounded link batch.
+            await DiscoverLinksAsync(db, cutoff, limit, allowedMode, ct);
+
+            // Round-robin scanning avoids permanently starving newer orders behind
+            // old unpaid orders. The cursor is local to this worker; restarts rescan.
+            var eligible = db.HospitalPaymentOrders.AsNoTracking()
+                .Where(x => x.CreatedAt <= cutoff && x.CashfreeCredentialId > 0 &&
+                    x.GatewayOrderId != null && x.GatewayOrderId != "" &&
+                    x.Currency == "INR" && x.Amount > 0m &&
+                    !db.HospitalPaymentLinks.Any(link => link.HospitalPaymentOrderId == x.Id) &&
+                    x.Mode == allowedMode &&
+                    (x.Status == "Creating" || x.Status == "Pending" ||
+                     x.Status == "QrInitiating" || x.Status == "QrIssued" ||
+                     x.Status == "Expired" || x.Status == "Failed"));
+
+            var orders = await eligible.Where(x => x.Id > _discoveryCursor)
+                .OrderBy(x => x.Id).Take(limit).ToListAsync(ct);
+            if (orders.Count == 0)
+            {
+                _discoveryCursor = 0;
+                orders = await eligible.OrderBy(x => x.Id).Take(limit).ToListAsync(ct);
+            }
+
+            var selected = new List<Candidate>();
+            foreach (var order in orders)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!_config.GetValue<bool>("HospitalReconciliationWorker:Enabled")) break;
+                _discoveryCursor = order.Id;
+                if (AllowedMode(db) != order.Mode) break;
+                try
+                {
+                    await using var gatewayScope = _scopes.CreateAsyncScope();
+                    var gateway = gatewayScope.ServiceProvider
+                        .GetRequiredService<HospitalCashfreeGatewayService>();
+                    using var lookup = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    lookup.CancelAfter(TimeSpan.FromSeconds(45));
+                    var remoteOrder = await gateway.FetchOrderAsync(order.HospitalId,
+                        order.Mode, order.GatewayOrderId!, order.CashfreeCredentialId!.Value,
+                        lookup.Token);
+                    if (ReadId(remoteOrder, "order_status") != "PAID") continue;
+                    if (ReadId(remoteOrder, "order_id") != order.GatewayOrderId ||
+                        ReadId(remoteOrder, "order_currency") != "INR" ||
+                        !HasAmount(remoteOrder, "order_amount", order.Amount))
+                    {
+                        _logger.LogWarning("Paid gateway order amount/currency mismatch. LocalOrder={OrderId}", order.Id);
+                        continue;
+                    }
+                    var payments = await gateway.FetchOrderPaymentsAsync(order.HospitalId,
+                        order.Mode, order.GatewayOrderId!, order.CashfreeCredentialId.Value,
+                        lookup.Token);
+                    if (payments.ValueKind != JsonValueKind.Array) continue;
+                    var successful = payments.EnumerateArray()
+                        .Where(p => ReadId(p, "payment_status") == "SUCCESS").ToArray();
+                    if (successful.Length != 1)
+                    {
+                        _logger.LogWarning("Paid order has missing or ambiguous successful payments. LocalOrder={OrderId}", order.Id);
+                        continue;
+                    }
+                    var payment = successful[0];
+                    var paymentId = ReadId(payment, "cf_payment_id");
+                    if (string.IsNullOrWhiteSpace(paymentId) || paymentId.Length > 150 ||
+                        paymentId != paymentId.Trim() || paymentId.Any(char.IsControl) ||
+                        ReadId(payment, "order_id") != order.GatewayOrderId ||
+                        ReadId(payment, "payment_currency") != "INR" ||
+                        !HasAmount(payment, "payment_amount", order.Amount) ||
+                        (!string.IsNullOrWhiteSpace(order.GatewayPaymentId) &&
+                         order.GatewayPaymentId != paymentId))
+                    {
+                        _logger.LogWarning("Successful payment identity conflicts with local order. LocalOrder={OrderId}", order.Id);
+                        continue;
+                    }
+
+                    var nowForRetry = DateTime.UtcNow;
+                    var latest = await db.HospitalPaymentRecoveryAttempts.AsNoTracking()
+                        .Where(a => a.HospitalId == order.HospitalId && a.GatewayPaymentId == paymentId)
+                        .OrderByDescending(a => a.AttemptNumber).FirstOrDefaultAsync(ct);
+                    if (latest != null && (latest.Status != "Failed" ||
+                        latest.NextRetryAtUtc == null || latest.NextRetryAtUtc > nowForRetry))
+                        continue;
+
+                    // Do not persist an unallocated payment ID here. The executor
+                    // verifies the original order and the allocator owns financial writes.
+                    selected.Add(new Candidate(order.HospitalId, "Order", order.Id,
+                        paymentId, order.CreatedAt, order.Mode));
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Cashfree discovery lookup failed. Hospital={HospitalId}, LocalOrder={OrderId}",
+                        order.HospitalId, order.Id);
+                }
+            }
+
+            // The same gateway payment ID in multiple sources is ambiguous.
+            // Never guess which invoice to credit.
+            var duplicates = selected.GroupBy(x => x.PaymentId, StringComparer.Ordinal)
+                .Where(g => g.Count() > 1)
+                .Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+
+            // Check for conflicting mappings even outside the selected batch.
+            foreach (var candidate in selected)
+            {
+                if (await db.HospitalPaymentOrders.AsNoTracking().AnyAsync(x =>
+                    x.Id != candidate.SourceId && x.GatewayPaymentId == candidate.PaymentId, ct) ||
+                    await db.HospitalPaymentQrs.AsNoTracking().AnyAsync(x =>
+                        x.GatewayPaymentId == candidate.PaymentId, ct) ||
+                    await db.HospitalPaymentLinks.AsNoTracking().AnyAsync(x =>
+                        x.GatewayPaymentId == candidate.PaymentId, ct))
+                    duplicates.Add(candidate.PaymentId);
+            }
+
+            var automatic = _config.GetValue<bool>(
+                "HospitalPaymentRecovery:AutomaticAllocationEnabled");
+            var now = DateTime.UtcNow;
+            foreach (var group in selected.GroupBy(x => x.HospitalId))
+            {
+                db.AuditLogs.Add(new AuditLog
+                {
+                    UserId = 0,
+                    UserName = "System",
+                    Role = "System",
+                    ClinicId = group.Key,
+                    Action = "HospitalReconciliationDiscovery",
+                    Timestamp = now,
+                    LoginTime = now,
+                    SystemAction = $"Candidates={group.Count()}; " +
+                        $"orderCandidates={group.Count(x => x.Source == "Order")}; " +
+                        $"qrCandidates={group.Count(x => x.Source == "Qr")}; " +
+                        $"minimumAgeMinutes={minimumAge}; " +
+                        $"mode={allowedMode}; automaticAllocationEnabled={automatic}; " +
+                        $"ambiguousPaymentIds={group.Count(x => duplicates.Contains(x.PaymentId))}"
+                });
+            }
+            if (selected.Count > 0)
+                await db.SaveChangesAsync(ct);
+
+            if (automatic)
+            {
+                // A separate DI scope per payment avoids sharing one DbContext
+                // across gateway calls or recovering from an EF failure.
+                foreach (var candidate in selected)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (!_config.GetValue<bool>("HospitalReconciliationWorker:Enabled") ||
+                        !_config.GetValue<bool>("HospitalPaymentRecovery:AutomaticAllocationEnabled")) break;
+                    if (AllowedMode(db) != candidate.Mode) break;
+                    if (duplicates.Contains(candidate.PaymentId))
+                    {
+                        _logger.LogError(
+                            "Ambiguous gateway payment ID in discovered sources. Hospital={HospitalId}",
+                            candidate.HospitalId);
+                        continue;
+                    }
+
+                    try
+                    {
+                        await using var itemScope = _scopes.CreateAsyncScope();
+                        var executor = itemScope.ServiceProvider
+                            .GetRequiredService<HospitalPaymentRecoveryExecutor>();
+                        var result = await executor.ExecuteAsync(
+                            candidate.HospitalId,
+                            candidate.Source,
+                            candidate.PaymentId,
+                            orderId: candidate.SourceId,
+                            qrId: null,
+                            cancellationToken: ct);
+
+                        _logger.LogInformation(
+                            "Recovery candidate processed. Hospital={HospitalId}, Source={Source}, Status={Status}",
+                            candidate.HospitalId, candidate.Source, result.Status);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex,
+                            "Recovery candidate failed. Hospital={HospitalId}, Source={Source}",
+                            candidate.HospitalId, candidate.Source);
+                    }
+                }
+            }
+            else
+            {
+                _logger.LogInformation(
+                    "Read-only reconciliation discovery found {Count} candidates.",
+                    selected.Count);
+            }
+        }
+        finally
+        {
+            if (acquired)
+            {
+                try
+                {
+                    await using var release = connection.CreateCommand();
+                    release.CommandText = @"
+EXEC sp_releaseapplock
+    @Resource = N'Adminclinic:HospitalReconciliationDiscovery:v1',
+    @LockOwner = N'Session';";
+                    await release.ExecuteNonQueryAsync(CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to release reconciliation session lease.");
+                }
+            }
+            await db.Database.CloseConnectionAsync();
+        }
+
+        // Separate from discovery lease; stale attempts always require review.
+        await using var staleScope = _scopes.CreateAsyncScope();
+        var staleDb = staleScope.ServiceProvider.GetRequiredService<AppDbContext>();
+        if (AllowedMode(staleDb) == null || !_config.GetValue<bool>("HospitalReconciliationWorker:Enabled")) return;
+        var recovery = staleScope.ServiceProvider
+            .GetRequiredService<HospitalPaymentRecoveryService>();
+        var staleMinutes = Math.Clamp(
+            _config.GetValue("HospitalReconciliationWorker:StaleRecoveryMinutes", 30),
+            5, 1440);
+        var stale = await recovery.MarkStaleAttemptsForReviewAsync(staleMinutes, ct);
+        if (stale > 0)
+            _logger.LogWarning("Marked {Count} stale recovery attempts for manual review.", stale);
+    }
+}
