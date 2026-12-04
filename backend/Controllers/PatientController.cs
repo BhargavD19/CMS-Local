@@ -1,4 +1,5 @@
-﻿
+using AuthDemo.Authorization;
+using AuthDemo.Helpers;
 
 using AuthDemo.Data;
 using AuthDemo.DTOs;
@@ -8,10 +9,15 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 using Microsoft.EntityFrameworkCore;
+using System.Net.Http;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace AuthDemo.Controllers;
 
 [ApiController]
+[RequirePermission("Patients")]
+
 [Route("api/[controller]")]
 [Authorize]
 public class PatientController
@@ -19,11 +25,71 @@ public class PatientController
 {
     private readonly AppDbContext
         _context;
+    private readonly IHttpClientFactory _httpClientFactory;
 
     public PatientController(
-        AppDbContext context)
+        AppDbContext context, IHttpClientFactory httpClientFactory)
     {
         _context = context;
+        _httpClientFactory = httpClientFactory;
+    }
+
+
+    // Resolves a PIN during save. The frontend can use GET /api/Location/pincode/{pincode}
+    // to populate the address form before submission.
+    private async Task<(string? Address, string? Error)> ResolveAddressAsync(CreatePatientDto dto)
+    {
+        var street = dto.Address?.Trim();
+        var pin = dto.PostalCode?.Trim();
+        // Backward compatibility: existing patients can still be saved with just Address.
+        if (string.IsNullOrWhiteSpace(pin)) return (street, null);
+        if (!Regex.IsMatch(pin, @"^[1-9]\d{5}$"))
+            return (null, "Enter a valid 6-digit Indian PIN code.");
+        try
+        {
+            using var response = await _httpClientFactory.CreateClient()
+                .GetAsync($"https://api.postalpincode.in/pincode/{pin}", HttpContext.RequestAborted);
+            if (!response.IsSuccessStatusCode)
+                return (null, "Postal lookup service is unavailable. Please try again.");
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            using var json = await JsonDocument.ParseAsync(stream, cancellationToken: HttpContext.RequestAborted);
+            if (json.RootElement.ValueKind != JsonValueKind.Array || json.RootElement.GetArrayLength() == 0)
+                return (null, "Postal service returned no results.");
+            var item = json.RootElement[0];
+            if (!item.TryGetProperty("Status", out var status) || status.GetString() != "Success" ||
+                !item.TryGetProperty("PostOffice", out var offices) ||
+                offices.ValueKind != JsonValueKind.Array || offices.GetArrayLength() == 0)
+                return (null, "PIN code not found.");
+            static string Read(JsonElement obj, string key) =>
+                obj.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String
+                    ? value.GetString()?.Trim() ?? "" : "";
+            var first = offices[0];
+            var district = Read(first, "District");
+            var block = Read(first, "Block");
+            var city = string.IsNullOrWhiteSpace(block) || block.Equals("NA", StringComparison.OrdinalIgnoreCase)
+                ? district : block;
+            var area = dto.Area?.Trim();
+            if (!string.IsNullOrWhiteSpace(area) &&
+                !offices.EnumerateArray().Any(x => string.Equals(Read(x, "Name"), area, StringComparison.OrdinalIgnoreCase)))
+                return (null, "Selected area does not belong to this PIN code.");
+            // Area is optional because a PIN can have multiple post offices.
+            var parts = new[] { street, area, city, district, Read(first, "State"),
+                Read(first, "Country"), pin };
+            return (string.Join(", ", parts.Where(x => !string.IsNullOrWhiteSpace(x))
+                .Distinct(StringComparer.OrdinalIgnoreCase)), null);
+        }
+        catch (OperationCanceledException) when (!HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            return (null, "Postal lookup timed out. Please try again.");
+        }
+        catch (HttpRequestException)
+        {
+            return (null, "Could not contact postal lookup service. Please try again.");
+        }
+        catch (JsonException)
+        {
+            return (null, "Postal lookup returned invalid data.");
+        }
     }
 
     // =====================================================
@@ -96,17 +162,46 @@ public class PatientController
 
     [Authorize(Roles =
         "Admin,Receptionist")]
+
+
     [HttpPost]
     public async Task<IActionResult>
         Create(
             CreatePatientDto dto)
     {
+        if (!dto.Email.EndsWith("@gmail.com"))
+        {
+            return BadRequest(new
+            {
+                message = "Only Gmail addresses are allowed."
+            });
+        }
+
+        if (dto.Phone.Length != 10 ||
+            !dto.Phone.All(char.IsDigit) ||
+            !"6789".Contains(dto.Phone[0]))
+        {
+            return BadRequest(new
+            {
+                message = "Enter a valid mobile number."
+            });
+        }
         var hospitalId =
             GetHospitalId();
 
         var patientCode =
             $"P-{new Random()
                 .Next(10000, 99999)}";
+        var age = DateTime.Today.Year - dto.DateOfBirth!.Value.Year;
+
+        if (dto.DateOfBirth.Value.Date >
+            DateTime.Today.AddYears(-age))
+        {
+            age--;
+        }
+
+        var (resolvedAddress, addressError) = await ResolveAddressAsync(dto);
+        if (addressError != null) return BadRequest(new { message = addressError });
 
         var patient =
             new Patient
@@ -115,22 +210,20 @@ public class PatientController
                     patientCode,
 
                 Name =
-                    dto.Name,
+                    dto.Name!,
 
                 Phone =
                     dto.Phone,
 
-                Age =
-                    dto.Age,
-
+                Age = age,
                 Gender =
-                    dto.Gender,
+                    dto.Gender!,
 
                 Email =
                     dto.Email,
 
                 Address =
-                    dto.Address,
+                     resolvedAddress,
 
                 BloodGroup =
                     dto.BloodGroup,
@@ -169,6 +262,7 @@ public class PatientController
     // =====================================================
     // GET ALL PATIENTS
     // =====================================================
+
 
     [HttpGet]
     public async Task<IActionResult>
@@ -220,64 +314,64 @@ public class PatientController
                 );
         }
 
-       
-var patients =
-    await query
 
-        .OrderByDescending(x =>
-            x.CreatedAt
-        )
+        var patients =
+            await query
 
-        .Select(x =>
-            new
-            {
-                x.Id,
+                .OrderByDescending(x =>
+                    x.CreatedAt
+                )
 
-                x.PatientCode,
+                .Select(x =>
+                    new
+                    {
+                        x.Id,
 
-                x.Name,
+                        x.PatientCode,
 
-                x.Phone,
+                        x.Name,
 
-                x.Age,
+                        x.Phone,
 
-                x.Gender,
+                        x.Age,
 
-                x.Email,
+                        x.Gender,
 
-                x.Address,
+                        x.Email,
 
-                x.BloodGroup,
+                        x.Address,
 
-                x.DateOfBirth,
+                        x.BloodGroup,
 
-                x.EmergencyContactName,
+                        x.DateOfBirth,
 
-                x.EmergencyContactPhone,
+                        x.EmergencyContactName,
 
-                lastVisit =
-                    _context.Appointments
+                        x.EmergencyContactPhone,
 
-                        .Where(a =>
-                            a.PatientId ==
-                            x.Id
-                        )
+                        lastVisit =
+                            _context.Appointments
 
-                        .OrderByDescending(a =>
-                            a.Date
-                        )
-
-                        .Select(a =>
-                            a.Date
-                                .ToString(
-                                    "dd MMM yyyy"
+                                .Where(a =>
+                                    a.PatientId ==
+                                    x.Id
                                 )
-                        )
 
-                        .FirstOrDefault()
-            })
+                                .OrderByDescending(a =>
+                                    a.Date
+                                )
 
-        .ToListAsync();
+                                .Select(a =>
+                                    a.Date
+                                        .ToString(
+                                            "dd MMM yyyy"
+                                        )
+                                )
+
+                                .FirstOrDefault()
+                    })
+
+                .ToListAsync();
 
         return Ok(patients);
 
@@ -287,6 +381,7 @@ var patients =
     // =====================================================
     // GET PATIENT DETAILS
     // =====================================================
+
 
     [HttpGet("{id}")]
     public async Task<IActionResult>
@@ -454,6 +549,7 @@ var patients =
 
     [Authorize(Roles =
         "Admin,Receptionist")]
+
     [HttpPut("{id}")]
     public async Task<IActionResult>
         Update(
@@ -482,23 +578,32 @@ var patients =
             );
         }
 
+        var (resolvedAddress, addressError) = await ResolveAddressAsync(dto);
+        if (addressError != null) return BadRequest(new { message = addressError });
+
         patient.Name =
-            dto.Name;
+            dto.Name!;
 
         patient.Phone =
             dto.Phone;
+        var age = DateTime.Today.Year - dto.DateOfBirth!.Value.Year;
 
-        patient.Age =
-            dto.Age;
+        if (dto.DateOfBirth.Value.Date >
+            DateTime.Today.AddYears(-age))
+        {
+            age--;
+        }
+
+        patient.Age = age;
 
         patient.Gender =
-            dto.Gender;
+            dto.Gender!;
 
         patient.Email =
             dto.Email;
 
         patient.Address =
-            dto.Address;
+             resolvedAddress;
 
         patient.BloodGroup =
             dto.BloodGroup;
@@ -526,18 +631,21 @@ var patients =
     // DELETE PATIENT
     // =====================================================
 
-    [Authorize(Roles = "Admin")]
+    [Authorize(Roles = "Admin,Receptionist")]
+
     [HttpDelete("{id}")]
     public async Task<IActionResult>
-        Delete(
-            int id)
+    Delete(int id)
     {
         var hospitalId =
             GetHospitalId();
 
+        // =====================================
+        // GET PATIENT
+        // =====================================
+
         var patient =
             await _context.Patients
-
                 .FirstOrDefaultAsync(x =>
 
                     x.Id == id &&
@@ -548,10 +656,39 @@ var patients =
 
         if (patient == null)
         {
-            return NotFound(
-                "Patient not found"
-            );
+            return NotFound(new
+            {
+                message =
+                    "Patient not found"
+            });
         }
+
+        // =====================================
+        // CHECK APPOINTMENTS
+        // =====================================
+
+        var hasAppointments =
+            await _context.Appointments
+                .AnyAsync(x =>
+
+                    x.PatientId == id &&
+
+                    x.HospitalId ==
+                    hospitalId
+                );
+
+        if (hasAppointments)
+        {
+            return BadRequest(new
+            {
+                message =
+                    "Patient cannot be deleted because appointments are associated with this patient."
+            });
+        }
+
+        // =====================================
+        // DELETE PATIENT
+        // =====================================
 
         _context.Patients
             .Remove(patient);
@@ -565,4 +702,16 @@ var patients =
                 "Patient deleted successfully"
         });
     }
+    [HttpGet("blood-groupsDropdown")]
+    public IActionResult GetBloodGroups()
+    {
+        return Ok(new[]
+        {
+        "A+","A-",
+        "B+","B-",
+        "AB+","AB-",
+        "O+","O-"
+    });
+    }
+
 }

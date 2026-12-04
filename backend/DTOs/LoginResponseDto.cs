@@ -1,4 +1,4 @@
-﻿namespace AuthDemo.DTOs;
+namespace AuthDemo.DTOs;
 
 public class LoginResponseDto
 {
@@ -6,20 +6,20 @@ public class LoginResponseDto
     // JWT TOKEN
     // =====================================================
 
-    public string Token
+    public string? Token
     { get; set; }
 
     // =====================================================
     // USER DETAILS
     // =====================================================
 
-    public string Role
+    public string? Role
     { get; set; }
 
-    public string Name
+    public string? Name
     { get; set; }
 
-    public string Email
+    public string? Email
     { get; set; }
 
     // =====================================================
@@ -33,12 +33,27 @@ public class LoginResponseDto
     // MULTI HOSPITAL
     // =====================================================
 
-    public int HospitalId
+    public int? HospitalId
     { get; set; }
 
-    public string HospitalName
+    public string? HospitalName
+    { get; set; }
+
+    public string? BranchName
+    { get; set; }
+    public int? BranchId
+    { get; set; }
+
+
+
+    public int? PatientId
+    { get; set; }
+
+    public string? PatientCode
     { get; set; }
 
     public bool MustChangePassword
     { get; set; }
+
+    public List<UserPermissionResponseDto> Permissions { get; set; } = new();
 }

@@ -18,24 +18,50 @@ public class SuperAdminController : ControllerBase
         _context = context;
     }
 
+    // GET /api/SuperAdmin/dashboard
+    // GET /api/SuperAdmin/summary
+    // Also available under /api/dashboard for existing frontend compatibility.
     [HttpGet("dashboard")]
     [HttpGet("summary")]
     public async Task<IActionResult> GetDashboard()
     {
+        var now = DateTime.UtcNow;
+        var nextThirtyDays = now.AddDays(30);
+
         var totalClinics = await _context.Hospitals
+            .AsNoTracking()
             .CountAsync(x => x.Email != "platform@cms.local" && x.IsActive);
 
         var totalAdmins = await _context.Users
+            .AsNoTracking()
             .CountAsync(x => x.Role == "Admin" && x.IsActive);
 
-        var totalUsers = await _context.Users
-            .CountAsync(x => x.Role != "SuperAdmin");
+        // Count clinics, not overlapping subscription rows.
+        var activeSubscriptions = await _context.ClinicSubscriptions
+            .AsNoTracking()
+            .Where(x => x.Status == "Active" &&
+                        x.StartDate <= now &&
+                        x.EndDate > now)
+            .Select(x => x.HospitalId)
+            .Distinct()
+            .CountAsync();
 
-        var activeUsers = await _context.Users
-            .CountAsync(x => x.Role != "SuperAdmin" && x.IsActive);
+        // Count clinics whose current subscription expires within 30 days.
+        var expiringSubscriptions = await _context.ClinicSubscriptions
+            .AsNoTracking()
+            .Where(x => x.Status == "Active" &&
+                        x.StartDate <= now &&
+                        x.EndDate > now &&
+                        x.EndDate <= nextThirtyDays)
+            .Select(x => x.HospitalId)
+            .Distinct()
+            .CountAsync();
 
-        var totalRevenue = await _context.Billings
-            .SumAsync(x => (decimal?)x.TotalAmount) ?? 0;
+        // Include completed payments even before subscription activation.
+        var subscriptionRevenue = await _context.SubscriptionPurchases
+            .AsNoTracking()
+            .Where(x => x.PaymentStatus == "Paid" && x.PaidAt != null)
+            .SumAsync(x => (decimal?)x.Amount) ?? 0m;
 
         return Ok(new
         {
@@ -43,13 +69,9 @@ public class SuperAdminController : ControllerBase
             clinics = totalClinics,
             totalAdmins,
             admins = totalAdmins,
-            totalUsers,
-            users = totalUsers,
-            activeUsers,
-            totalRevenue,
-            revenue = totalRevenue,
-            revenueSummary = totalRevenue,
-            revenueMtd = totalRevenue
+            activeSubscriptions,
+            expiringSubscriptions,
+            subscriptionRevenue
         });
     }
 }

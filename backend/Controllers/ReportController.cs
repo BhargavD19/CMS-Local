@@ -1,4 +1,5 @@
-﻿
+using AuthDemo.Authorization;
+using AuthDemo.Helpers;
 
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -11,8 +12,10 @@ using AuthDemo.DTOs;
 namespace AuthDemo.Controllers;
 
 [ApiController]
+[RequirePermission("Reports")]
+
 [Route("api/[controller]")]
-[Authorize]
+[Authorize(Roles = "Admin")]
 public class ReportController
     : ControllerBase
 {
@@ -229,21 +232,21 @@ public class ReportController
             GetDoctorId();
 
         var query =
-            _context.Appointments
+      _context.Billings
 
-                .Include(x =>
-                    x.Doctor)
+          .Include(x =>
+              x.Doctor)
 
-                .Where(x =>
+          .Where(x =>
 
-                    x.HospitalId ==
-                    hospitalId &&
+              x.HospitalId ==
+              hospitalId &&
 
-                    x.Status ==
-                    "Completed"
-                )
+              x.Status ==
+              "Paid"
+          )
 
-                .AsQueryable();
+          .AsQueryable();
 
         // =================================================
         // DOCTOR ONLY OWN REVENUE
@@ -276,7 +279,7 @@ public class ReportController
         {
             query =
                 query.Where(x =>
-                    x.Date.Date >=
+                   x.CreatedAt.Date >=
                     fromDate.Value.Date
                 );
         }
@@ -285,7 +288,7 @@ public class ReportController
         {
             query =
                 query.Where(x =>
-                    x.Date.Date <=
+                    x.CreatedAt.Date <=
                     toDate.Value.Date
                 );
         }
@@ -299,8 +302,8 @@ public class ReportController
 
                 .GroupBy(x => new
                 {
-                    x.Date.Year,
-                    x.Date.Month
+                    x.CreatedAt.Date.Year,
+                    x.CreatedAt.Date.Month
                 })
 
                 .Select(g => new
@@ -316,10 +319,8 @@ public class ReportController
                         ).ToString("MMM"),
 
                     revenue =
-                        g.Sum(x =>
-                            x.Doctor == null
-                                ? 0
-                                : x.Doctor.Fees)
+    g.Sum(x =>
+        x.TotalAmount)
                 })
 
                 .OrderBy(x =>
@@ -369,6 +370,37 @@ public class ReportController
         }
 
         return Ok(result);
+    }
+
+    [HttpGet("gst-summary")]
+    public async Task<IActionResult> GetGstSummary(DateTime? fromDate, DateTime? toDate, string? billingType)
+    {
+        var hospitalId = GetHospitalId();
+        var query = _context.Billings.AsNoTracking()
+            .Where(x => x.HospitalId == hospitalId && x.Status == "Paid");
+
+        if (fromDate.HasValue) query = query.Where(x => x.CreatedAt.Date >= fromDate.Value.Date);
+        if (toDate.HasValue) query = query.Where(x => x.CreatedAt.Date <= toDate.Value.Date);
+        if (!string.IsNullOrWhiteSpace(billingType)) query = query.Where(x => x.BillingType == billingType);
+
+        var rows = await query.ToListAsync();
+        var breakdown = rows.GroupBy(x => x.BillingType).Select(g => new
+        {
+            billingType = g.Key,
+            bills = g.Count(),
+            subTotal = g.Sum(x => x.SubTotal),
+            gstAmount = g.Sum(x => x.GstAmount),
+            grandTotal = g.Sum(x => x.TotalAmount)
+        }).OrderBy(x => x.billingType).ToList();
+
+        return Ok(new
+        {
+            totalBills = rows.Count,
+            subTotal = rows.Sum(x => x.SubTotal),
+            totalGstCollected = rows.Sum(x => x.GstAmount),
+            grandTotal = rows.Sum(x => x.TotalAmount),
+            breakdown
+        });
     }
 
     // =====================================================

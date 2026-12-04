@@ -1,145 +1,29 @@
-﻿//using AuthDemo.DTOs;
-
-//namespace AuthDemo.Services.Interfaces;
-
-//public interface IAuthService
-//{
-//    // =====================================================
-//    // REGISTER ADMIN + HOSPITAL
-//    // =====================================================
-
-//    Task<string>
-//        RegisterAsync(
-//            RegisterDto dto
-//        );
-
-//    // =====================================================
-//    // REGISTER DOCTOR
-//    // =====================================================
-
-//    Task<string>
-//        RegisterDoctorAsync(
-//            RegisterDoctorDto dto
-//        );
-
-//    // =====================================================
-//    // REGISTER RECEPTIONIST
-//    // =====================================================
-
-//    Task<string>
-//        RegisterReceptionistAsync(
-//            RegisterReceptionistDto dto
-//        );
-
-//    // =====================================================
-//    // LOGIN
-//    // =====================================================
-
-//    Task<LoginResponseDto?>
-//        LoginAsync(
-//            LoginDto dto
-//        );
-
-//    // =====================================================
-//    // FORGOT PASSWORD
-//    // =====================================================
-
-//    Task<string>
-//        ForgotPasswordAsync(
-//            string email
-//        );
-
-//    // =====================================================
-//    // VERIFY OTP
-//    // =====================================================
-
-//    Task<string>
-//        VerifyOtpAsync(
-//            string otp
-//        );
-
-//    // =====================================================
-//    // RESET PASSWORD
-//    // =====================================================
-
-//    Task<string>
-//        ResetPasswordAsync(
-//            string token,
-//            string newPassword
-//        );
-//}
-
-
-
+using System.Threading.Tasks;
 using AuthDemo.DTOs;
 
 namespace AuthDemo.Services.Interfaces;
 
+/// <summary>
+/// Authentication and user registration operations.
+/// Paid subscription Admin accounts should be provisioned by the Super Admin workflow,
+/// not by exposing RegisterAsync as a public endpoint.
+/// </summary>
 public interface IAuthService
 {
-    // =====================================================
-    // REGISTER ADMIN + HOSPITAL
-    // =====================================================
+    // Existing registration operations
+    Task<string> RegisterAsync(RegisterDto dto);
+    Task<string> RegisterDoctorAsync(RegisterDoctorDto dto);
+    Task<string> RegisterReceptionistAsync(RegisterReceptionistDto dto);
+    Task<string> RegisterNurseAsync(RegisterNurseDto dto);
 
-    Task<string> RegisterAsync(
-        RegisterDto dto
-    );
+    // Authentication. LoginResponseDto includes MustChangePassword.
+    Task<LoginResponseDto?> LoginAsync(LoginDto dto);
 
-    // =====================================================
-    // REGISTER DOCTOR
-    // =====================================================
+    // Forgot-password OTP flow
+    Task<string> ForgotPasswordAsync(string email);
+    Task<string> VerifyOtpAsync(string otp);
+    Task<string> ResetPasswordAsync(string token, string newPassword);
 
-    Task<string> RegisterDoctorAsync(
-        RegisterDoctorDto dto
-    );
-
-    // =====================================================
-    // REGISTER RECEPTIONIST
-    // =====================================================
-
-    Task<string> RegisterReceptionistAsync(
-        RegisterReceptionistDto dto
-    );
-
-    // =====================================================
-    // LOGIN
-    // =====================================================
-
-    Task<LoginResponseDto?> LoginAsync(
-        LoginDto dto
-    );
-
-    // =====================================================
-    // FORGOT PASSWORD
-    // =====================================================
-
-    Task<string> ForgotPasswordAsync(
-        string email
-    );
-
-    // =====================================================
-    // VERIFY OTP
-    // =====================================================
-
-    Task<string> VerifyOtpAsync(
-        string otp
-    );
-
-    // =====================================================
-    // RESET PASSWORD
-    // =====================================================
-
-    Task<string> ResetPasswordAsync(
-        string token,
-        string newPassword
-    );
-
-    // =====================================================
-    // CHANGE PASSWORD
-    // =====================================================
-
-    Task<string> ChangePasswordAsync(
-        int userId,
-        ChangePasswordDto dto
-    );
+    // Authenticated password change (including first-login temporary password).
+    Task<string> ChangePasswordAsync(int userId, ChangePasswordDto dto);
 }

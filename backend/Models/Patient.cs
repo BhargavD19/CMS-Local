@@ -1,4 +1,4 @@
-﻿namespace AuthDemo.Models;
+namespace AuthDemo.Models;
 
 public class Patient
 {
@@ -9,23 +9,23 @@ public class Patient
     // =====================================================
 
     public string PatientCode
-    { get; set; }
+    { get; set; } = null!;
 
     // =====================================================
     // BASIC DETAILS
     // =====================================================
 
     public string Name
-    { get; set; }
+    { get; set; } = null!;
 
     public string Phone
-    { get; set; }
+    { get; set; } = null!;
 
     public int Age
     { get; set; }
 
     public string Gender
-    { get; set; }
+    { get; set; } = null!;
 
     public string? Email
     { get; set; }
@@ -53,10 +53,10 @@ public class Patient
     // MULTI HOSPITAL SUPPORT
     // =====================================================
 
-    public int HospitalId
+    public int? HospitalId
     { get; set; }
 
-    public Hospital Hospital
+    public Hospital? Hospital
     { get; set; }
 
     // =====================================================

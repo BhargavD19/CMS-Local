@@ -1,4 +1,4 @@
-﻿using AuthDemo.Data;
+using AuthDemo.Data;
 using AuthDemo.DTOs;
 using AuthDemo.Helpers;
 using AuthDemo.Models;
@@ -29,8 +29,9 @@ public class StaffService
             int hospitalId)
     {
         return await _context.Staffs
-
-            .Where(x =>
+     .Include(x => x.User)
+     .Include(x => x.Branch)
+             .Where(x =>
                 x.HospitalId ==
                 hospitalId
             )
@@ -50,16 +51,19 @@ public class StaffService
                         x.Id,
 
                     Name =
-                        x.User.Name,
+                        x.User != null ? x.User.Name : null,
 
                     Email =
-                        x.User.Email,
+                        x.User != null ? x.User.Email : null,
 
                     Phone =
-                        x.User.MobileNumber,
+                        x.User != null ? x.User.MobileNumber : null,
 
                     Role =
                         x.Role,
+                    BranchId = x.BranchId,
+                    BranchName = x.Branch != null ? x.Branch.Name : null,
+                    HospitalId = x.HospitalId,
 
                     IsActive =
                         x.IsActive,
@@ -97,6 +101,29 @@ public class StaffService
                 "Email already exists"
             );
         }
+        var allowedRoles = new[] { "Receptionist", "Nurse", "LabTechnician", "Accountant" };
+        if (string.IsNullOrWhiteSpace(dto.Role) ||
+            !allowedRoles.Contains(dto.Role, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new Exception("Role must be Receptionist, Nurse, LabTechnician or Accountant.");
+        }
+
+        dto.Role = allowedRoles.First(x => x.Equals(dto.Role, StringComparison.OrdinalIgnoreCase));
+
+        if (dto.BranchId == null)
+        {
+            throw new Exception("Please select a branch.");
+        }
+
+        var branchExists = await _context.Branches.AnyAsync(x =>
+            x.Id == dto.BranchId &&
+            x.HospitalId == hospitalId &&
+            x.IsActive);
+
+        if (!branchExists)
+        {
+            throw new Exception("Invalid branch.");
+        }
 
         // =================================================
         // CREATE USER
@@ -116,6 +143,7 @@ public class StaffService
 
                 Role =
                     dto.Role,
+                
 
                 PasswordHash =
                     BCrypt.Net.BCrypt
@@ -123,8 +151,10 @@ public class StaffService
                             dto.Password
                         ),
 
-                HospitalId =
-                    hospitalId
+                HospitalId = hospitalId,
+                BranchId = dto.BranchId,
+                IsActive = dto.IsActive,
+                MustChangePassword = true
             };
 
         _context.Users
@@ -156,8 +186,8 @@ public class StaffService
                 IsActive =
                     dto.IsActive,
 
-                HospitalId =
-                    hospitalId
+                HospitalId = hospitalId,
+                BranchId = dto.BranchId
             };
 
         _context.Staffs
@@ -186,6 +216,9 @@ public class StaffService
 
             Role =
                 staff.Role,
+            BranchId = staff.BranchId,
+            BranchName = (await _context.Branches.FindAsync(staff.BranchId))?.Name,
+            HospitalId = staff.HospitalId,
 
             IsActive =
                 staff.IsActive,
@@ -224,11 +257,47 @@ public class StaffService
             return false;
         }
 
+        var allowedRoles = new[]
+        {
+            "Receptionist",
+            "Nurse",
+            "LabTechnician",
+            "Accountant"
+        };
+
+        if (string.IsNullOrWhiteSpace(dto.Role) ||
+            !allowedRoles.Contains(dto.Role, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new Exception(
+                "Role must be Receptionist, Nurse, LabTechnician or Accountant.");
+        }
+
+        dto.Role = allowedRoles.First(x =>
+            x.Equals(dto.Role, StringComparison.OrdinalIgnoreCase));
+
+        if (!dto.BranchId.HasValue ||
+            !await _context.Branches.AnyAsync(x =>
+                x.Id == dto.BranchId.Value &&
+                x.HospitalId == hospitalId &&
+                x.IsActive))
+        {
+            throw new Exception("Invalid branch.");
+        }
+
+        var duplicateEmail = await _context.Users.AnyAsync(x =>
+            x.Id != staff.UserId &&
+            x.Email == dto.Email);
+
+        if (duplicateEmail)
+        {
+            throw new Exception("Email already exists.");
+        }
+
         // =================================================
         // UPDATE USER
         // =================================================
 
-        staff.User.Name =
+        staff.User!.Name =
             dto.Name;
 
         staff.User.Email =
@@ -236,13 +305,16 @@ public class StaffService
 
         staff.User.MobileNumber =
             dto.Phone;
-
+        staff.User.BranchId = dto.BranchId;
+        staff.User.Role = dto.Role;
+        staff.User.IsActive = dto.IsActive;
         // =================================================
         // UPDATE STAFF
         // =================================================
 
         staff.Role =
             dto.Role;
+        staff.BranchId = dto.BranchId;
 
         staff.IsActive =
             dto.IsActive;
@@ -284,9 +356,9 @@ public class StaffService
             int id,
             int hospitalId)
     {
-        var staff =
-            await _context.Staffs
-                .FirstOrDefaultAsync(x =>
+          var staff = await _context.Staffs
+      .Include(x => x.User)
+      .FirstOrDefaultAsync(x =>
 
                     x.Id == id &&
 
@@ -301,6 +373,7 @@ public class StaffService
 
         staff.IsActive =
             !staff.IsActive;
+        staff.User!.IsActive = staff.IsActive;
 
         await _context
             .SaveChangesAsync();
@@ -342,7 +415,7 @@ public class StaffService
         // =================================================
 
         _context.Users
-            .Remove(staff.User);
+            .Remove(staff.User!);
 
         // =================================================
         // DELETE STAFF

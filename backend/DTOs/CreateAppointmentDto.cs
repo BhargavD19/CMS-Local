@@ -2,52 +2,33 @@
 
 public class CreateAppointmentDto
 {
-    // =====================================================
-    // DOCTOR
-    // =====================================================
+    // =====================================================// DOCTOR// =====================================================public int DoctorId { get; set; }
 
-    public int DoctorId
-    { get; set; }
+    public int? BranchId { get; set; }
 
-    // =====================================================
-    // PATIENT
-    // =====================================================
+    // =====================================================// PATIENT// =====================================================public int PatientId { get; set; }
 
-    public int PatientId
-    { get; set; }
+    // =====================================================// APPOINTMENT DATE & TIME// =====================================================public DateTime Date { get; set; }
 
-    // =====================================================
-    // APPOINTMENT DATE & TIME
-    // =====================================================
+    public TimeSpan StartTime { get; set; }
 
-    public DateTime Date
-    { get; set; }
+    // =====================================================// CONSULTATION PAYMENT// =====================================================// Cash / UPI / Card / Onlinepublic string PaymentMode { get; set; } = string.Empty;
 
-    public TimeSpan StartTime
-    { get; set; }
+    // Should be true before appointment is createdpublic bool ConsultationFeePaid { get; set; }
 
-    // =====================================================
-    // RECEPTIONIST FILLED DETAILS
-    // =====================================================
+    // Optional for online paymentspublic string? TransactionId { get; set; }
 
-    public string? ChiefComplaints
-    { get; set; }
+    // =====================================================// RECEPTIONIST FILLED DETAILS// =====================================================public string? ChiefComplaints { get; set; }
 
-    public string? BloodPressure
-    { get; set; }
+    public string? BloodPressure { get; set; }
 
-    public string? SugarLevel
-    { get; set; }
+    public string? SugarLevel { get; set; }
 
-    public string? Temperature
-    { get; set; }
+    public string? Temperature { get; set; }
 
-    public string? Weight
-    { get; set; }
+    public string? Weight { get; set; }
 
-    public string? PulseRate
-    { get; set; }
+    public string? PulseRate { get; set; }
 
-    public string? RespiratoryRate
-    { get; set; }
+    public string? RespiratoryRate { get; set; }
 }

@@ -1,4 +1,4 @@
-﻿namespace AuthDemo.DTOs;
+namespace AuthDemo.DTOs;
 
 public class CreatePrescriptionDto
 {
@@ -20,10 +20,10 @@ public class CreatePrescriptionDto
     // PRESCRIPTION DETAILS
     // =====================================================
 
-    public string Diagnosis
+    public string? Diagnosis
     { get; set; }
 
-    public string Instructions
+    public string? Instructions
     { get; set; }
 
     public DateTime FollowUpDate
@@ -36,7 +36,7 @@ public class CreatePrescriptionDto
     // Draft
     // Completed
 
-    public string Status
+    public string? Status
     { get; set; }
 
     // =====================================================
@@ -47,4 +47,9 @@ public class CreatePrescriptionDto
         Medicines
     { get; set; }
         = new();
+
+    public List<CreateLabTestOrderDto> LabTests { get; set; } = new();
+
+    // Used when the clinic subscription does not include the internal Lab module.
+    public List<string> ExternalTestNames { get; set; } = new();
 }

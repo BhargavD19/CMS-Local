@@ -32,4 +32,12 @@ public interface IAppointmentService
             string status,
             int hospitalId
         );
+    //======//
+    //method//
+    //========//
+    Task<List<AppointmentResponseDto>>
+    GetByBranchAsync(
+        int hospitalId,
+        int branchId
+    );
 }

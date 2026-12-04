@@ -1,4 +1,4 @@
-﻿namespace AuthDemo.Models;
+namespace AuthDemo.Models;
 
 public class OtpVerification
 {
@@ -9,14 +9,18 @@ public class OtpVerification
     // =====================================================
 
     public string Email
-    { get; set; }
+    { get; set; } = null!;
+
+    // PasswordReset preserves the existing forgot-password flow.
+    // AdminRegistration is a separate, single-purpose OTP flow.
+    public string Purpose { get; set; } = "PasswordReset";
 
     // =====================================================
     // OTP
     // =====================================================
 
     public string Otp
-    { get; set; }
+    { get; set; } = null!;
 
     // =====================================================
     // OTP EXPIRY

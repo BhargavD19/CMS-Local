@@ -1,0 +1,19 @@
+# Backend build files
+**/bin/
+**/obj/
+.vs/
+*.user
+
+# Backend sensitive files
+/backend/appsettings*.json
+/backend/private-data/
+/backend/uploads/
+/backend/wwwroot/documents/
+**/.env
+**/.env.*
+
+# Database files
+*.bak
+*.mdf
+*.ldf
+*.log

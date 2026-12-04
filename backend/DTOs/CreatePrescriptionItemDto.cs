@@ -1,4 +1,5 @@
-﻿namespace AuthDemo.DTOs;
+﻿
+namespace AuthDemo.DTOs;
 
 public class CreatePrescriptionItemDto
 {
@@ -6,18 +7,31 @@ public class CreatePrescriptionItemDto
     // MEDICINE DETAILS
     // =====================================================
 
-    public string MedicineName
+    public string? MedicineName
     { get; set; }
 
-    public string Dosage
+    public string? Dosage
     { get; set; }
 
-    public string Frequency
+    public string? Frequency
     { get; set; }
 
-    public string Duration
+    public string? Duration
     { get; set; }
 
-    public string Notes
+    public string? Notes
     { get; set; }
+
+    // =====================================================
+    // PHARMACY INTEGRATION - NEW FIELDS
+    // =====================================================
+
+    // Medicine ID selected from the pharmacy catalog.
+    // Nullable for compatibility with old prescriptions.
+    public int? MedicineId
+    { get; set; }
+
+    // Total number of tablets/units prescribed.
+    public int PrescribedQuantity
+    { get; set; } = 0;
 }

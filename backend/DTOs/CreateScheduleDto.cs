@@ -1,17 +1,23 @@
-﻿public class CreateScheduleDto
+﻿namespace AuthDemo.DTOs;
+
+public class CreateScheduleDto
 {
+    public int? BranchId { get; set; }
+
     public int DoctorId { get; set; }
 
-    public List<string> Days { get; set; } // Monday, Tuesday
+    public List<string>? Days { get; set; }
 
-    public DateTime StartDate { get; set; } // 🔥 from date
-    public DateTime EndDate { get; set; }   // 🔥 to date
+    public DateTime StartDate { get; set; }
 
-    public TimeSpan WorkStart { get; set; }
-    public TimeSpan WorkEnd { get; set; }
+    public DateTime EndDate { get; set ; }
 
-    public TimeSpan BreakStart { get; set; }
-    public TimeSpan BreakEnd { get; set; }
+    // API request lo 09:00 AM format accept cheyyadaniki string
+    public string WorkStart { get; set; } = string.Empty;
 
-    public int SlotDuration { get; set; } // 30 / 45 mins
+    public string WorkEnd { get; set; } = string.Empty;
+
+    public string BreakStart { get; set; } = string.Empty;
+
+    public string BreakEnd { get; set; } = string.Empty;
 }

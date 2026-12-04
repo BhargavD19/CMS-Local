@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http;
+using System.ComponentModel.DataAnnotations;
 
 namespace AuthDemo.DTOs;
 
@@ -8,31 +9,30 @@ public class CreateStaffDto
     // BASIC DETAILS
     // =====================================================
 
-    public string Name
+    public string? Name
     { get; set; }
 
-    public string Email
-    { get; set; }
-
-    public string Phone
-    { get; set; }
+   
+    public string Email { get; set; } = null!;
+    
+    public string Phone { get; set; } = null!;
 
     // =====================================================
     // STAFF ROLE
     // Receptionist
     // Nurse
-    // LabTech
+    // LabTechnician
     // Accountant
     // =====================================================
 
-    public string Role
+    public string? Role
     { get; set; }
 
     // =====================================================
     // LOGIN PASSWORD
     // =====================================================
 
-    public string Password
+    public string? Password
     { get; set; }
 
     // =====================================================
@@ -49,4 +49,5 @@ public class CreateStaffDto
 
     public IFormFile? Image
     { get; set; }
+    public int? BranchId { get; set; }
 }

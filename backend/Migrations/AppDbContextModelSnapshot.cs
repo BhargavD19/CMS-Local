@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 #nullable disable
 
-namespace Adminclinic.Migrations
+namespace AuthDemo.Migrations
 {
     [DbContext(typeof(AppDbContext))]
     partial class AppDbContextModelSnapshot : ModelSnapshot
@@ -17,7 +17,7 @@ namespace Adminclinic.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.0")
+                .HasAnnotation("ProductVersion", "8.0.26")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -33,8 +33,19 @@ namespace Adminclinic.Migrations
                     b.Property<string>("BloodPressure")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("BookingType")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
                     b.Property<string>("ChiefComplaints")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<decimal>("ConsultationFee")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
@@ -50,6 +61,16 @@ namespace Adminclinic.Migrations
 
                     b.Property<int>("PatientId")
                         .HasColumnType("int");
+
+                    b.Property<DateTime?>("PaymentDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PaymentMode")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PaymentStatus")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("PulseRate")
                         .HasColumnType("nvarchar(max)");
@@ -74,10 +95,15 @@ namespace Adminclinic.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("TransactionId")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("Weight")
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BranchId");
 
                     b.HasIndex("Date");
 
@@ -88,6 +114,38 @@ namespace Adminclinic.Migrations
                     b.HasIndex("PatientId");
 
                     b.ToTable("Appointments");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.AppointmentDocument", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AppointmentId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("FilePath")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("UploadedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AppointmentId");
+
+                    b.ToTable("AppointmentDocuments");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.AuditLog", b =>
@@ -102,25 +160,55 @@ namespace Adminclinic.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Browser")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("ClinicId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Device")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("IpAddress")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<bool>("IsLoginActivity")
                         .HasColumnType("bit");
 
-                    b.Property<string>("SystemAction")
+                    b.Property<bool>("IsOnline")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("LoginTime")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LogoutTime")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Role")
                         .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SystemAction")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<DateTime>("Timestamp")
                         .HasColumnType("datetime2");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
 
                     b.Property<string>("UserName")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("ClinicId");
 
                     b.ToTable("AuditLogs");
                 });
@@ -136,22 +224,69 @@ namespace Adminclinic.Migrations
                     b.Property<int>("AppointmentId")
                         .HasColumnType("int");
 
+                    b.Property<string>("BillingType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("CgstAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("CgstPercentage")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
                     b.Property<decimal>("ConsultationCharge")
+                        .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<decimal>("Discount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("DiscountAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<int>("DoctorId")
                         .HasColumnType("int");
+
+                    b.Property<decimal>("GstAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("GstPercentage")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
 
                     b.Property<int>("HospitalId")
                         .HasColumnType("int");
 
+                    b.Property<decimal>("IgstAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("IgstPercentage")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<string>("InvoiceNumber")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
                     b.Property<decimal>("LabCharge")
+                        .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
                     b.Property<decimal>("MedicineCharge")
+                        .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
                     b.Property<int>("PatientId")
@@ -159,26 +294,284 @@ namespace Adminclinic.Migrations
 
                     b.Property<string>("PaymentMode")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<decimal>("SgstAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("SgstPercentage")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
 
                     b.Property<string>("Status")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<decimal>("SubTotal")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("TaxType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("None");
+
+                    b.Property<decimal>("TaxableAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<decimal>("TotalAmount")
+                        .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
                     b.HasKey("Id");
 
                     b.HasIndex("AppointmentId");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("DoctorId");
 
                     b.HasIndex("HospitalId");
 
+                    b.HasIndex("InvoiceNumber")
+                        .IsUnique()
+                        .HasFilter("[InvoiceNumber] IS NOT NULL");
+
                     b.HasIndex("PatientId");
 
                     b.ToTable("Billings");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.BillingPaymentTransaction", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BillingId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("PaidAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ReferenceNumber")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BillingId");
+
+                    b.HasIndex("ReferenceNumber")
+                        .IsUnique()
+                        .HasDatabaseName("UX_BillingPaymentTransactions_RazorpayReference")
+                        .HasFilter("[PaymentMethod] = 'Razorpay' AND [ReferenceNumber] IS NOT NULL");
+
+                    b.HasIndex(new[] { "ReferenceNumber" }, "UX_BillingPaymentTransactions_CashfreeReference")
+                        .IsUnique()
+                        .HasFilter("[PaymentMethod] = 'Cashfree' AND [ReferenceNumber] IS NOT NULL");
+
+                    b.ToTable("BillingPaymentTransactions");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.Branch", b =>
+                {
+                    b.Property<int?>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int?>("Id"));
+
+                    b.Property<string>("Address")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("City")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Country")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("District")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Email")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Phone")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PostalCode")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("State")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HospitalId");
+
+                    b.ToTable("Branches");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.CashfreeMerchantCredential", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("ActivatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("EncryptedAppId")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("EncryptedSecretKey")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("LastVerifiedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("MerchantType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("RetiredAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("VerificationMessage")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HospitalId", "Mode")
+                        .IsUnique()
+                        .HasDatabaseName("UX_CashfreeCredentials_HospitalActive")
+                        .HasFilter("[MerchantType] = 'Hospital' AND [IsActive] = 1");
+
+                    b.HasIndex("MerchantType", "Mode")
+                        .IsUnique()
+                        .HasDatabaseName("UX_CashfreeCredentials_CmsActive")
+                        .HasFilter("[MerchantType] = 'CMS' AND [IsActive] = 1");
+
+                    b.HasIndex("HospitalId", "Mode", "Version")
+                        .IsUnique()
+                        .HasDatabaseName("UX_CashfreeCredentials_HospitalVersion")
+                        .HasFilter("[MerchantType] = 'Hospital'");
+
+                    b.HasIndex("MerchantType", "Mode", "Version")
+                        .IsUnique()
+                        .HasDatabaseName("UX_CashfreeCredentials_CmsVersion")
+                        .HasFilter("[MerchantType] = 'CMS'");
+
+                    b.ToTable("CashfreeMerchantCredentials", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CashfreeCredentials_Active", "[IsActive] = 0 OR ([IsVerified] = 1 AND [RetiredAt] IS NULL)");
+
+                            t.HasCheckConstraint("CK_CashfreeCredentials_Mode", "[Mode] IN ('Test', 'Live')");
+
+                            t.HasCheckConstraint("CK_CashfreeCredentials_Owner", "([MerchantType] = 'CMS' AND [HospitalId] IS NULL) OR ([MerchantType] = 'Hospital' AND [HospitalId] IS NOT NULL AND [HospitalId] > 0)");
+
+                            t.HasCheckConstraint("CK_CashfreeCredentials_Version", "[Version] > 0");
+                        });
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.City", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("DistrictId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PostalCode")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DistrictId");
+
+                    b.ToTable("Cities");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.Clinic", b =>
@@ -190,46 +583,1119 @@ namespace Adminclinic.Migrations
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
                     b.Property<string>("Address")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("City")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("ClinicName")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Country")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<string>("District")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("Email")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
                     b.Property<string>("PhoneNumber")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("PostalCode")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("State")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
 
                     b.ToTable("Clinics");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.ClinicSubscription", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CreatedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("EndDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IncludesCms")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IncludesLab")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IncludesPharmacy")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("PurchasedDailyAppointmentLimit")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(20);
+
+                    b.Property<int>("PurchasedMaxBranches")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
+                    b.Property<DateTime>("StartDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<int>("SubscriptionPlanId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("SupersededAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("SupersededBySubscriptionId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SubscriptionPlanId");
+
+                    b.HasIndex("SupersededBySubscriptionId");
+
+                    b.HasIndex("HospitalId", "Status");
+
+                    b.HasIndex("HospitalId", "Status", "StartDate", "EndDate");
+
+                    b.HasIndex("HospitalId", "SupersededAt", "Status", "StartDate", "EndDate")
+                        .HasDatabaseName("IX_ClinicSubscriptions_Lifecycle");
+
+                    b.ToTable("ClinicSubscriptions");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.CmsGatewaySettlement", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("BankCreditAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("BankCreditReference")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<bool>("BankCreditVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("BankCreditVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CashfreeCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CfSettlementId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Currency")
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
+
+                    b.Property<string>("DeduplicationKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<decimal>("ExpectedNetAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("ExpectedSettlementAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("FeeAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("GatewayApiVersion")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime?>("GatewayCreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("GatewayEvidenceComplete")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("GatewayEvidenceFetchedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayEvidenceHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("GatewayEvidenceNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<int>("GatewayEvidencePageCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("GatewayFailedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("GatewayProcessedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayReportId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime?>("GatewayReversedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewaySettlementReference")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayStatus")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<int>("GatewayTransactionCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("GatewayUpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("GatewayVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("GatewayVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal?>("GrossAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("LastErrorAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("LastErrorMessage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("LastGatewayCheckAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastReconciliationAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastSuccessfulSyncAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastSyncAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("MatchedAdjustmentAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("MatchedAdjustmentCount")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("MatchedChargebackAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("MatchedChargebackCount")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("MatchedPaymentAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("MatchedPaymentCount")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("MatchedRefundAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("MatchedRefundCount")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("MatchedReversalAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("MatchedReversalCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("MatchedTransactionEvidenceHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<bool>("MerchantIdentityVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("MerchantIdentityVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<decimal?>("NetAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("NextReconciliationAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("NextSyncAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("PayoutVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("PayoutVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Provider")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ProviderMerchantAccountId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime?>("ReconciledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ReconciliationAttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ReconciliationNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("ReconciliationStatus")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<bool>("RequiresManualReview")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RetryDisabled")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("ReviewNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ReviewedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTime>("SettledAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("SettlementDifference")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("SettlementId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<int>("SyncAttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("SyncedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("TaxAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("TotalAdjustmentAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("TotalChargebackAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("TotalCreditAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("TotalDebitAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("TotalRefundAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("TotalReversalAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<bool>("TransactionMatchingVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("TransactionMatchingVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("UnmatchedGatewayTransactionCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("UnmatchedLocalTransactionCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("UnmatchedTransactionCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("UnsupportedTransactionCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Utr")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Mode", "SettlementId")
+                        .IsUnique();
+
+                    b.HasIndex("Provider", "Mode", "TransactionMatchingVerified", "NextReconciliationAttemptAtUtc")
+                        .HasDatabaseName("IX_CmsGatewaySettlement_VerificationQueue");
+
+                    b.HasIndex(new[] { "CashfreeCredentialId", "CfSettlementId" }, "UX_CmsGatewaySettlement_CashfreeIdentity")
+                        .IsUnique()
+                        .HasFilter("[Provider] = 'Cashfree' AND [CashfreeCredentialId] IS NOT NULL AND [CfSettlementId] IS NOT NULL");
+
+                    b.ToTable("CmsGatewaySettlements", t =>
+                        {
+                            t.HasCheckConstraint("CK_CmsGatewaySettlement_BankCredit", "([BankCreditAmount] IS NULL OR [BankCreditAmount] > 0) AND ([BankCreditVerified] = 0 OR ([Provider] IS NOT NULL AND [Provider] = 'Cashfree' AND [Mode] = 'Live' AND [Currency] IS NOT NULL AND [Currency] = 'INR' AND [CashfreeCredentialId] IS NOT NULL AND [CashfreeCredentialId] > 0 AND [GatewayVerified] = 1 AND [GatewayVerifiedAtUtc] IS NOT NULL AND [MerchantIdentityVerified] = 1 AND [MerchantIdentityVerifiedAtUtc] IS NOT NULL AND [PayoutVerified] = 1 AND [PayoutVerifiedAtUtc] IS NOT NULL AND [Status] = 'processed' AND [Amount] > 0 AND [Utr] IS NOT NULL AND LEN([Utr]) > 0 AND [BankCreditVerifiedAtUtc] IS NOT NULL AND [BankCreditAmount] IS NOT NULL AND [BankCreditAmount] = [Amount] AND [BankCreditReference] IS NOT NULL AND LEN([BankCreditReference]) > 0))");
+
+                            t.HasCheckConstraint("CK_CmsGatewaySettlement_TransactionMatching", "[TransactionMatchingVerified] = 0 OR ([Provider] IS NOT NULL AND [Provider] = 'Cashfree' AND [Mode] IN ('Test', 'Live') AND [Currency] IS NOT NULL AND [Currency] = 'INR' AND [CashfreeCredentialId] IS NOT NULL AND [CashfreeCredentialId] > 0 AND [Status] = 'processed' AND [Amount] > 0 AND [Utr] IS NOT NULL AND LEN([Utr]) > 0 AND [GatewayVerified] = 1 AND [GatewayVerifiedAtUtc] IS NOT NULL AND [MerchantIdentityVerified] = 1 AND [MerchantIdentityVerifiedAtUtc] IS NOT NULL AND [PayoutVerified] = 1 AND [PayoutVerifiedAtUtc] IS NOT NULL AND [GatewayEvidenceComplete] = 1 AND [GatewayEvidenceFetchedAtUtc] IS NOT NULL AND [GatewayEvidencePageCount] > 0 AND [GatewayTransactionCount] > 0 AND [GatewayEvidenceHash] IS NOT NULL AND LEN([GatewayEvidenceHash]) = 64 AND [MatchedTransactionEvidenceHash] IS NOT NULL AND LEN([MatchedTransactionEvidenceHash]) = 64 AND [MatchedTransactionEvidenceHash] COLLATE Latin1_General_100_BIN2 = [GatewayEvidenceHash] COLLATE Latin1_General_100_BIN2 AND [TransactionMatchingVerifiedAtUtc] IS NOT NULL AND [ReconciledAtUtc] IS NOT NULL AND [ReconciliationStatus] = 'Matched' AND [ExpectedNetAmount] = [Amount] AND [SettlementDifference] = 0 AND [UnmatchedTransactionCount] = 0 AND [UnmatchedGatewayTransactionCount] = 0 AND [UnmatchedLocalTransactionCount] = 0 AND [UnsupportedTransactionCount] = 0 AND [RequiresManualReview] = 0)");
+                        });
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.CmsOwnerMerchantSetting", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("ActivatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CredentialReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("CredentialVerificationMessage")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("DeactivatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsCredentialVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("KycNotes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("KycReviewedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("KycStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasDefaultValue("NotStarted");
+
+                    b.Property<DateTime?>("KycSubmittedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastCredentialVerifiedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("MerchantName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("ProviderMerchantAccountId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("CmsOwnerMerchantSettings", t =>
+                        {
+                            t.HasCheckConstraint("CK_CmsOwnerMerchantSettings_Mode", "[Mode] IN ('Test', 'Live')");
+                        });
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.CmsPaymentWebhookEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("GatewayOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("ProcessedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ProcessingStatus")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime>("ReceivedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("SubscriptionPurchaseId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GatewayOrderId");
+
+                    b.HasIndex("Mode", "EventId")
+                        .IsUnique();
+
+                    b.HasIndex("ProcessingStatus", "ReceivedAt");
+
+                    b.HasIndex("SubscriptionPurchaseId", "Mode", "ProcessingStatus")
+                        .HasDatabaseName("IX_CmsPaymentWebhookEvents_ActivationRecovery");
+
+                    b.HasIndex("Mode", "EventType", "ProcessingStatus", "ReceivedAt", "Id")
+                        .HasDatabaseName("IX_CmsPaymentWebhookEvents_RetryQueue");
+
+                    b.ToTable("CmsPaymentWebhookEvents");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.CmsSubscriptionDispute", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime?>("AcceptedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ActionAttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("CashfreeCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("ChargebackAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<bool>("ChargebackDebitVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("ChargebackDebitVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("ChargebackReversalVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("ChargebackReversalVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("ClosedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("ContestedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<decimal?>("DisputeFeeAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("DisputeTaxAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("EvidenceDocumentIdsJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("nvarchar(max)")
+                        .HasDefaultValue("[]");
+
+                    b.Property<DateTime?>("EvidenceDueBy")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("EvidenceSubmissionStatus")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<bool>("EvidenceSubmissionVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("EvidenceSubmissionVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("EvidenceSubmittedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("EvidenceType")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<decimal?>("FinancialImpactAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<bool>("FinancialImpactApplied")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("FinancialImpactAppliedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal?>("FinancialReversalAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<bool>("FinancialReversalApplied")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("FinancialReversalAppliedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("GatewayAcceptanceVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("GatewayAcceptanceVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayApiVersion")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime?>("GatewayClosedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("GatewayContestVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("GatewayContestVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("GatewayCreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayDebitEventId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayDisputeId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayDisputeType")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("GatewayDisputeVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("GatewayDisputeVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayEvidenceHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("GatewayEvidenceReference")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayReasonCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("GatewayReversalEventId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayReversalSettlementId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewaySettlementId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayStatus")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("GatewayUpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayVerificationNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("GatewayVerificationStatus")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("LastActionCompletedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LastActionError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("LastActionIdempotencyKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("LastActionRequestFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("LastActionRequestedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("LastActionRequestedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("LastActionStatus")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<DateTime?>("LastActionVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastErrorAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("LastErrorMessage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("LastGatewayCheckAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("LastGatewayIdempotencyKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("LastGatewayStatusChangedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastReconciliationAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LastRequestedAction")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<bool>("MerchantIdentityVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("MerchantIdentityVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("NextReconciliationAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal?>("OriginalPaymentAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<bool>("OriginalPaymentVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("OriginalPaymentVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Provider")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ProviderMerchantAccountId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<int>("ReconciliationAttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("RequiresManualReview")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RetryDisabled")
+                        .HasColumnType("bit");
+
+                    b.Property<decimal?>("ReversedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("ReversedFeeAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("ReversedTaxAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("ReviewNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ReviewedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTime?>("SettlementReconciledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("SettlementReconciliationNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("SettlementReconciliationStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasDefaultValue("Pending");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<int>("SubscriptionPurchaseId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GatewayDisputeId")
+                        .IsUnique();
+
+                    b.HasIndex("SubscriptionPurchaseId", "Mode");
+
+                    b.HasIndex(new[] { "Provider", "Mode", "Status", "NextReconciliationAtUtc" }, "IX_CmsSubscriptionDispute_Review");
+
+                    b.HasIndex(new[] { "CashfreeCredentialId", "Mode", "GatewayDisputeId" }, "UX_CmsSubscriptionDispute_CashfreeIdentity")
+                        .IsUnique()
+                        .HasFilter("[Provider] = 'Cashfree' AND [CashfreeCredentialId] IS NOT NULL");
+
+                    b.HasIndex(new[] { "LastGatewayIdempotencyKey" }, "UX_CmsSubscriptionDispute_LastGatewayKey")
+                        .IsUnique()
+                        .HasFilter("[LastGatewayIdempotencyKey] IS NOT NULL");
+
+                    b.ToTable("CmsSubscriptionDisputes", t =>
+                        {
+                            t.HasCheckConstraint("CK_CmsSubscriptionDispute_Amounts", "([OriginalPaymentAmount] IS NULL OR [OriginalPaymentAmount] >= [Amount]) AND ([ChargebackAmount] IS NULL OR ([ChargebackAmount] >= 0 AND [ChargebackAmount] <= [Amount])) AND ([ReversedAmount] IS NULL OR ([ChargebackAmount] IS NOT NULL AND [ReversedAmount] >= 0 AND [ReversedAmount] <= [ChargebackAmount])) AND ([DisputeFeeAmount] IS NULL OR [DisputeFeeAmount] >= 0) AND ([DisputeTaxAmount] IS NULL OR [DisputeTaxAmount] >= 0) AND ([ReversedFeeAmount] IS NULL OR ([DisputeFeeAmount] IS NOT NULL AND [ReversedFeeAmount] >= 0 AND [ReversedFeeAmount] <= [DisputeFeeAmount])) AND ([ReversedTaxAmount] IS NULL OR ([DisputeTaxAmount] IS NOT NULL AND [ReversedTaxAmount] >= 0 AND [ReversedTaxAmount] <= [DisputeTaxAmount]))");
+
+                            t.HasCheckConstraint("CK_CmsSubscriptionDispute_CashfreeIdentity", "[Provider] IS NULL OR [Provider] <> 'Cashfree' OR ([CashfreeCredentialId] IS NOT NULL AND [CashfreeCredentialId] > 0 AND [SubscriptionPurchaseId] > 0 AND [Mode] IN ('Test', 'Live') AND [Currency] = 'INR' AND [Amount] > 0 AND [GatewayOrderId] IS NOT NULL AND LEN([GatewayOrderId]) > 0 AND LEN([GatewayPaymentId]) > 0 AND LEN([GatewayDisputeId]) > 0)");
+
+                            t.HasCheckConstraint("CK_CmsSubscriptionDispute_DebitEvidence", "([ChargebackDebitVerified] = 0 OR ([GatewayDisputeVerified] = 1 AND [ChargebackDebitVerifiedAtUtc] IS NOT NULL AND [ChargebackAmount] IS NOT NULL AND [ChargebackAmount] > 0 AND [GatewaySettlementId] IS NOT NULL AND LEN([GatewaySettlementId]) > 0 AND [GatewayDebitEventId] IS NOT NULL AND LEN([GatewayDebitEventId]) > 0)) AND ([ChargebackReversalVerified] = 0 OR ([ChargebackDebitVerified] = 1 AND [ChargebackReversalVerifiedAtUtc] IS NOT NULL AND [ReversedAmount] IS NOT NULL AND [ReversedAmount] > 0 AND [GatewayReversalSettlementId] IS NOT NULL AND LEN([GatewayReversalSettlementId]) > 0 AND [GatewayReversalEventId] IS NOT NULL AND LEN([GatewayReversalEventId]) > 0 AND [GatewayReversalEventId] <> [GatewayDebitEventId]))");
+
+                            t.HasCheckConstraint("CK_CmsSubscriptionDispute_FinancialPosting", "([FinancialImpactApplied] = 0 OR ([ChargebackDebitVerified] = 1 AND [FinancialImpactAppliedAtUtc] IS NOT NULL AND [FinancialImpactAmount] IS NOT NULL AND [FinancialImpactAmount] > 0)) AND ([FinancialReversalApplied] = 0 OR ([FinancialImpactApplied] = 1 AND [ChargebackReversalVerified] = 1 AND [FinancialReversalAppliedAtUtc] IS NOT NULL AND [FinancialReversalAmount] IS NOT NULL AND [FinancialReversalAmount] > 0 AND [FinancialReversalAmount] <= [FinancialImpactAmount]))");
+
+                            t.HasCheckConstraint("CK_CmsSubscriptionDispute_Verification", "([OriginalPaymentVerified] = 0 OR ([OriginalPaymentVerifiedAtUtc] IS NOT NULL AND [OriginalPaymentAmount] IS NOT NULL AND [OriginalPaymentAmount] > 0)) AND ([MerchantIdentityVerified] = 0 OR [MerchantIdentityVerifiedAtUtc] IS NOT NULL) AND ([GatewayDisputeVerified] = 0 OR ([GatewayDisputeVerifiedAtUtc] IS NOT NULL AND [OriginalPaymentVerified] = 1 AND [MerchantIdentityVerified] = 1 AND [Provider] IS NOT NULL AND [Provider] = 'Cashfree'))");
+                        });
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.CmsSubscriptionRefund", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayRefundId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int?>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<int>("SubscriptionPurchaseId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GatewayPaymentId")
+                        .HasFilter("[GatewayPaymentId] IS NOT NULL");
+
+                    b.HasIndex("GatewayRefundId")
+                        .IsUnique();
+
+                    b.HasIndex("SubscriptionPurchaseId", "IdempotencyKey")
+                        .IsUnique()
+                        .HasFilter("[IdempotencyKey] IS NOT NULL");
+
+                    b.ToTable("CmsSubscriptionRefunds");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.CmsSubscriptionSettlementRecord", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("FeeAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<decimal>("GrossAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<decimal>("NetAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("SettledAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("SettlementId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int>("SubscriptionPurchaseId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("TaxAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SubscriptionPurchaseId", "SettlementId", "GatewayPaymentId")
+                        .IsUnique();
+
+                    b.ToTable("CmsSubscriptionSettlementRecords");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.Consultation", b =>
@@ -279,11 +1745,16 @@ namespace Adminclinic.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("AreaofExpertise")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
                     b.Property<string>("Email")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<int>("Experience")
@@ -296,30 +1767,67 @@ namespace Adminclinic.Migrations
                     b.Property<int>("HospitalId")
                         .HasColumnType("int");
 
+                    b.Property<string>("Image")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
                     b.Property<string>("Name")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Phone")
-                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Qualification")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Role")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Specialization")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("HospitalId");
 
                     b.ToTable("Doctors");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.DoctorBranch", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("DoctorId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("DoctorId", "BranchId")
+                        .IsUnique();
+
+                    b.ToTable("DoctorBranches");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.DoctorDiagnosis", b =>
@@ -340,7 +1848,6 @@ namespace Adminclinic.Migrations
                         .HasColumnType("int");
 
                     b.Property<string>("Name")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
@@ -350,6 +1857,23 @@ namespace Adminclinic.Migrations
                     b.HasIndex("HospitalId");
 
                     b.ToTable("DoctorDiagnoses");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.DoctorSpecialization", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("DoctorSpecializations");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.Holiday", b =>
@@ -391,25 +1915,2589 @@ namespace Adminclinic.Migrations
                     b.Property<string>("Address")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("City")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Country")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<string>("District")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Email")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("Gstin")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
+                    b.Property<string>("LogoUrl")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
                     b.Property<string>("Name")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Phone")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("PostalCode")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("RegistrationNumber")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("State")
+                        .HasColumnType("nvarchar(max)");
+
                     b.HasKey("Id");
 
                     b.ToTable("Hospitals");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalChargebackAdjustment", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("AdjustmentType")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<int?>("BillingId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("CashfreeCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("CreditAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<decimal>("DebitAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("EvidenceFetchedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("EvidenceHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<decimal>("FeeAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<bool>("FinancialImpactApplied")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("GatewayApiVersion")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("GatewayDisputeId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime?>("GatewayEventAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayEventId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayEventType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("GatewayEvidenceVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("GatewayOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewaySettlementId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<decimal>("GrossAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<long>("HospitalGatewaySettlementId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("HospitalPaymentDisputeId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("HospitalPaymentTransactionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<long?>("OriginalAdjustmentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("OriginalPaymentVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<decimal?>("PostedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("PostedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("PostingIdempotencyKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<bool>("RequiresManualReview")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("ReviewNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<decimal>("TaxAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("VerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PostingIdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_HospitalChargeback_PostingKey")
+                        .HasFilter("[PostingIdempotencyKey] IS NOT NULL");
+
+                    b.HasIndex("HospitalGatewaySettlementId", "HospitalId");
+
+                    b.HasIndex("HospitalPaymentDisputeId", "HospitalId");
+
+                    b.HasIndex("HospitalPaymentTransactionId", "HospitalId");
+
+                    b.HasIndex("OriginalAdjustmentId", "HospitalId");
+
+                    b.HasIndex("HospitalId", "HospitalPaymentDisputeId", "Status")
+                        .HasDatabaseName("IX_HospitalChargeback_Dispute");
+
+                    b.HasIndex("CashfreeCredentialId", "Mode", "GatewayEventType", "GatewayEventId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_HospitalChargeback_Event");
+
+                    b.HasIndex("HospitalId", "BranchId", "Mode", "Status", "PostedAtUtc")
+                        .HasDatabaseName("IX_HospitalChargeback_Reporting");
+
+                    b.ToTable("HospitalChargebackAdjustments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_HospitalChargeback_Amounts", "[GrossAmount] >= 0 AND [DebitAmount] >= 0 AND [CreditAmount] >= 0 AND [FeeAmount] >= 0 AND [TaxAmount] >= 0 AND ([DebitAmount] = 0 OR [CreditAmount] = 0)");
+
+                            t.HasCheckConstraint("CK_HospitalChargeback_Identity", "[HospitalId] > 0 AND [CashfreeCredentialId] > 0 AND ([BranchId] IS NULL OR [BranchId] > 0) AND LEN([GatewaySettlementId]) > 0 AND LEN([GatewayEventId]) > 0 AND LEN([GatewayEventType]) > 0 AND LEN([EvidenceHash]) = 64");
+
+                            t.HasCheckConstraint("CK_HospitalChargeback_Posting", "([Status] = 'Posted' AND [FinancialImpactApplied] = 1 AND [PostedAtUtc] IS NOT NULL AND [PostedAmount] IS NOT NULL AND [PostedAmount] <> 0 AND [PostingIdempotencyKey] IS NOT NULL AND [RequiresManualReview] = 0) OR ([Status] <> 'Posted' AND [FinancialImpactApplied] = 0 AND [PostedAtUtc] IS NULL AND [PostedAmount] IS NULL)");
+
+                            t.HasCheckConstraint("CK_HospitalChargeback_PostingKey", "[PostingIdempotencyKey] IS NULL OR [PostingIdempotencyKey] <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("CK_HospitalChargeback_Provider", "[Provider] = 'Cashfree' AND [Mode] IN ('Test', 'Live') AND [Currency] = 'INR'");
+
+                            t.HasCheckConstraint("CK_HospitalChargeback_Reversal", "([OriginalAdjustmentId] IS NULL OR [OriginalAdjustmentId] <> [Id]) AND ([Status] <> 'Posted' OR [AdjustmentType] NOT IN ('Reversal', 'FeeReversal', 'TaxReversal') OR [OriginalAdjustmentId] IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_HospitalChargeback_Status", "[Status] IN ('Candidate', 'ReviewRequired', 'Verified', 'Posted')");
+
+                            t.HasCheckConstraint("CK_HospitalChargeback_Type", "[AdjustmentType] IS NULL OR [AdjustmentType] IN ('Debit', 'Reversal', 'Fee', 'Tax', 'FeeReversal', 'TaxReversal')");
+
+                            t.HasCheckConstraint("CK_HospitalChargeback_Verification", "[Status] NOT IN ('Verified', 'Posted') OR ([GatewayEvidenceVerified] = 1 AND [OriginalPaymentVerified] = 1 AND [VerifiedAtUtc] IS NOT NULL AND [AdjustmentType] IS NOT NULL AND [HospitalPaymentDisputeId] IS NOT NULL AND [HospitalPaymentTransactionId] IS NOT NULL AND [BillingId] IS NOT NULL AND [GatewayDisputeId] IS NOT NULL AND [GatewayPaymentId] IS NOT NULL AND [GatewayOrderId] IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalGatewaySettlement", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("CashfreeCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CfSettlementId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Currency")
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
+
+                    b.Property<string>("DeduplicationKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<decimal>("ExpectedNetAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("ExpectedSettlementAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("FeeAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("GatewayApiVersion")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime?>("GatewayCreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("GatewayEvidenceComplete")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("GatewayEvidenceFetchedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayEvidenceHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("GatewayEvidenceNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<int>("GatewayEvidencePageCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("GatewayFailedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("GatewayProcessedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayReportId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime?>("GatewayReversedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewaySettlementReference")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayStatus")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<int>("GatewayTransactionCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<DateTime?>("GatewayUpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("GatewayVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("GatewayVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal?>("GrossAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("LastErrorAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("LastErrorMessage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("LastGatewayCheckAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastReconciliationAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastSuccessfulSyncAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastSyncAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("MatchedAdjustmentAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("MatchedAdjustmentCount")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("MatchedChargebackAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("MatchedChargebackCount")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("MatchedPaymentAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("MatchedPaymentCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<decimal>("MatchedRefundAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("MatchedRefundCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<decimal>("MatchedReversalAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("MatchedReversalCount")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("MerchantIdentityVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("MerchantIdentityVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<decimal?>("NetAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("NextReconciliationAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("NextSyncAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("PayoutVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("PayoutVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Provider")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ProviderMerchantAccountId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime?>("ReconciledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ReconciliationAttemptCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("ReconciliationNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("ReconciliationStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasDefaultValue("Pending");
+
+                    b.Property<bool>("RequiresManualReview")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<bool>("RetryDisabled")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("ReviewNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ReviewedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("SettledAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("SettlementDifference")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("SettlementId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<int>("SyncAttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("SyncedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("TaxAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("TotalAdjustmentAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("TotalChargebackAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("TotalCreditAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("TotalDebitAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("TotalRefundAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("TotalReversalAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("UnmatchedGatewayTransactionCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("UnmatchedLocalTransactionCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("UnmatchedTransactionCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("UnsupportedTransactionCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Utr")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HospitalId", "Mode", "ReconciliationStatus")
+                        .HasDatabaseName("IX_HospitalGatewaySettlements_ReconciliationQueue");
+
+                    b.HasIndex("HospitalId", "Mode", "SettlementId")
+                        .IsUnique();
+
+                    b.HasIndex(new[] { "CashfreeCredentialId", "CfSettlementId" }, "UX_HospitalGatewaySettlement_CashfreeIdentity")
+                        .IsUnique()
+                        .HasFilter("[Provider] = 'Cashfree' AND [CashfreeCredentialId] IS NOT NULL AND [CfSettlementId] IS NOT NULL");
+
+                    b.ToTable("HospitalGatewaySettlements");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalMerchantSetting", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("ActivatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CredentialReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("CredentialVerificationMessage")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("DeactivatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsCredentialVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("KycNotes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("KycReviewedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("KycStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasDefaultValue("NotStarted");
+
+                    b.Property<DateTime?>("KycSubmittedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastCredentialVerifiedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("MerchantName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("ProviderMerchantAccountId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HospitalId")
+                        .IsUnique();
+
+                    b.ToTable("HospitalMerchantSettings", t =>
+                        {
+                            t.HasCheckConstraint("CK_HospitalMerchantSettings_Mode", "[Mode] IN ('Test', 'Live')");
+                        });
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentDispute", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("AcceptanceReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("AcceptedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("AcceptedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("BillingId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("CashfreeCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("ChargebackAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("ClosedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ContestReason")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<DateTime?>("ContestedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ContestedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<decimal?>("DisputeFeeAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("DisputeStage")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<decimal?>("DisputeTaxAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("DisputeType")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("EvidenceDocumentIdsJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("nvarchar(max)")
+                        .HasDefaultValue("[]");
+
+                    b.Property<DateTime?>("EvidenceDueBy")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("EvidenceNotes")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<string>("EvidenceSubmissionStatus")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<bool>("EvidenceSubmissionVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("EvidenceSubmissionVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("EvidenceSubmittedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("EvidenceSubmittedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("FailureReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<decimal?>("FinancialImpactAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<bool>("FinancialImpactApplied")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("FinancialImpactAppliedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("FinancialReversalApplied")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("FinancialReversalAppliedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("GatewayAcceptanceVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("GatewayAcceptanceVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayChargebackId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime?>("GatewayClosedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("GatewayContestVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("GatewayContestVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("GatewayCreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayDisputeId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<bool>("GatewayDisputeVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("GatewayDisputeVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayEvidenceReference")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayReversalSettlementId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewaySettlementId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayStatus")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("GatewayUpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayVerificationNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("GatewayVerificationStatus")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("HospitalPaymentOrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("HospitalPaymentTransactionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime?>("LastActionCompletedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LastActionIdempotencyKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("LastActionRequestFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("LastActionRequestedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("LastActionRequestedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("LastActionStatus")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<DateTime?>("LastActionVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("LastGatewayActionIdempotencyKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("LastGatewayCheckAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastGatewayEventAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastGatewayStatusChangedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastReconciliationAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LastRequestedAction")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("LastWebhookEventId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("LastWebhookEventType")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("LastWebhookReceivedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Mode")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("NextReconciliationAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Provider")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("ReasonCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("ReasonDescription")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("ReconciledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ReconciliationAttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ReconciliationNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<bool>("RequiresManualReview")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Resolution")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("ResolutionNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("ResolvedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal?>("ReversedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTime?>("SettlementReconciledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("SettlementReconciliationNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("SettlementReconciliationStatus")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("Id", "HospitalId")
+                        .HasName("AK_HospitalPaymentDisputes_Id_HospitalId");
+
+                    b.HasIndex("CashfreeCredentialId");
+
+                    b.HasIndex("HospitalPaymentTransactionId");
+
+                    b.HasIndex("HospitalId", "GatewayDisputeId")
+                        .IsUnique();
+
+                    b.HasIndex("HospitalId", "Status");
+
+                    b.HasIndex(new[] { "HospitalId", "Mode", "CashfreeCredentialId", "GatewayDisputeId" }, "UX_HospitalDispute_CashfreeIdentity")
+                        .IsUnique()
+                        .HasFilter("[Provider] = 'Cashfree' AND [CashfreeCredentialId] IS NOT NULL");
+
+                    b.ToTable("HospitalPaymentDisputes");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentDisputeAction", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("ActionType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("CashfreeCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("EvidenceContentSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("EvidenceType")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("FailureReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<bool>("GatewayActionPerformed")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("GatewayActionReference")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<bool>("GatewayActionVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("GatewayDisputeId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayEvidenceReference")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<Guid>("GatewayIdempotencyKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("GatewayStatusAfter")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("GatewayStatusBefore")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("HospitalPaymentDisputeId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("LastAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("NextReconciliationAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ReconciliationNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("RequestFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime>("RequestedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("RequestedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("RequiresManualReview")
+                        .HasColumnType("bit");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<DateTime?>("SubmittedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("VerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CashfreeCredentialId");
+
+                    b.HasIndex("GatewayIdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_HospitalDisputeActions_GatewayKey");
+
+                    b.HasIndex("HospitalPaymentDisputeId", "HospitalId");
+
+                    b.HasIndex("HospitalPaymentDisputeId", "IdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_HospitalDisputeActions_RequestKey");
+
+                    b.HasIndex("HospitalId", "HospitalPaymentDisputeId", "RequestedAtUtc")
+                        .HasDatabaseName("IX_HospitalDisputeActions_History");
+
+                    b.HasIndex("HospitalId", "Status", "NextReconciliationAtUtc")
+                        .HasDatabaseName("IX_HospitalDisputeActions_Recovery");
+
+                    b.HasIndex(new[] { "HospitalPaymentDisputeId" }, "UX_HospitalDisputeActions_Pending")
+                        .IsUnique()
+                        .HasFilter("[Status] IN ('Requested', 'Processing', 'Submitted', 'Unknown', 'ReviewRequired')");
+
+                    b.ToTable("HospitalPaymentDisputeActions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_HospitalDisputeActions_Blocked", "[Status] <> 'Blocked' OR ([GatewayActionPerformed] = 0 AND [GatewayActionVerified] = 0)");
+
+                            t.HasCheckConstraint("CK_HospitalDisputeActions_Confirmation", "([GatewayActionVerified] = 0 OR ([GatewayActionPerformed] = 1 AND [VerifiedAtUtc] IS NOT NULL)) AND ([Status] <> 'Confirmed' OR ([GatewayActionPerformed] = 1 AND [GatewayActionVerified] = 1 AND [VerifiedAtUtc] IS NOT NULL AND [CompletedAtUtc] IS NOT NULL))");
+
+                            t.HasCheckConstraint("CK_HospitalDisputeActions_Identity", "[HospitalId] > 0 AND [CashfreeCredentialId] > 0 AND [RequestedByUserId] > 0 AND ([BranchId] IS NULL OR [BranchId] > 0)");
+
+                            t.HasCheckConstraint("CK_HospitalDisputeActions_ProviderMode", "[Provider] = 'Cashfree' AND [Mode] IN ('Test', 'Live')");
+
+                            t.HasCheckConstraint("CK_HospitalDisputeActions_Request", "LEN([IdempotencyKey]) > 0 AND LEN([GatewayDisputeId]) > 0 AND LEN([RequestFingerprint]) = 64 AND [AttemptCount] >= 0 AND [GatewayIdempotencyKey] <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("CK_HospitalDisputeActions_Status", "[Status] IN ('Requested', 'Processing', 'Submitted', 'Confirmed', 'Failed', 'Blocked', 'Unknown', 'ReviewRequired')");
+
+                            t.HasCheckConstraint("CK_HospitalDisputeActions_Type", "[ActionType] IN ('Accept', 'Contest', 'SubmitEvidence')");
+                        });
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentLink", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal?>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BillingId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("CashfreeCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CfLinkId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CreatedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Currency")
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("FailureReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("GatewayCancelledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("GatewayCreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("GatewayExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("GatewayIdempotencyKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("GatewayLinkId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayPaymentLinkUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<DateTime?>("GatewayRequestedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayStatus")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("HospitalPaymentOrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("HospitalPaymentTransactionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("LastGatewayCheckAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastReconciliationAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Mode")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<decimal?>("PaidAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("PaidAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("PatientId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Provider")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("Purpose")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime?>("ReconciledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ReconciliationAttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ReconciliationNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<bool>("RequiresManualReview")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("RevocationReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime?>("RevokedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("RevokedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BillingId");
+
+                    b.HasIndex("HospitalPaymentTransactionId");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("HospitalId", "BillingId");
+
+                    b.HasIndex(new[] { "CashfreeCredentialId", "GatewayIdempotencyKey" }, "UX_HospitalLink_CashfreeGatewayKey")
+                        .IsUnique()
+                        .HasFilter("[CashfreeCredentialId] IS NOT NULL AND [GatewayIdempotencyKey] IS NOT NULL");
+
+                    b.HasIndex(new[] { "CashfreeCredentialId", "GatewayLinkId" }, "UX_HospitalLink_CashfreeLink")
+                        .IsUnique()
+                        .HasFilter("[CashfreeCredentialId] IS NOT NULL AND [GatewayLinkId] IS NOT NULL");
+
+                    b.HasIndex(new[] { "HospitalPaymentOrderId" }, "UX_HospitalLink_CashfreeOrder")
+                        .IsUnique()
+                        .HasFilter("[Provider] = 'Cashfree' AND [HospitalPaymentOrderId] IS NOT NULL");
+
+                    b.HasIndex(new[] { "HospitalId", "IdempotencyKey" }, "UX_HospitalLink_CashfreeRequest")
+                        .IsUnique()
+                        .HasFilter("[Provider] = 'Cashfree' AND [IdempotencyKey] IS NOT NULL");
+
+                    b.ToTable("HospitalPaymentLinks", (string)null);
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentOrder", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BillingId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("CashfreeCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CfOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
+
+                    b.Property<DateTime?>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("LocalOrderId")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("PaidAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("PatientId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("PaymentSessionId")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<int?>("RazorpayCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BillingId");
+
+                    b.HasIndex("GatewayOrderId")
+                        .IsUnique()
+                        .HasFilter("[GatewayOrderId] IS NOT NULL");
+
+                    b.HasIndex("LocalOrderId")
+                        .IsUnique();
+
+                    b.HasIndex("RazorpayCredentialId");
+
+                    b.HasIndex("HospitalId", "IdempotencyKey")
+                        .IsUnique()
+                        .HasFilter("[IdempotencyKey] IS NOT NULL");
+
+                    b.HasIndex("HospitalId", "BillingId", "Status");
+
+                    b.HasIndex(new[] { "CashfreeCredentialId", "CfOrderId" }, "UX_HospitalPaymentOrder_CashfreeOrder")
+                        .IsUnique()
+                        .HasFilter("[CashfreeCredentialId] IS NOT NULL AND [CfOrderId] IS NOT NULL");
+
+                    b.ToTable("HospitalPaymentOrders");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentQr", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BillingId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ClosedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CreatedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayQrId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ImageUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<string>("LocalReference")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("PaidAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("RazorpayCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BillingId");
+
+                    b.HasIndex("GatewayPaymentId")
+                        .HasFilter("[GatewayPaymentId] IS NOT NULL");
+
+                    b.HasIndex("GatewayQrId")
+                        .IsUnique()
+                        .HasFilter("[GatewayQrId] IS NOT NULL");
+
+                    b.HasIndex("LocalReference")
+                        .IsUnique();
+
+                    b.HasIndex("RazorpayCredentialId");
+
+                    b.HasIndex("HospitalId", "BillingId", "Status");
+
+                    b.ToTable("HospitalPaymentQrs", (string)null);
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentRecoveryAttempt", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("AttemptNumber")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("HospitalPaymentOrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("HospitalPaymentQrId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime?>("NextRetryAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PaymentSource")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("StartedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HospitalId", "GatewayPaymentId");
+
+                    b.HasIndex("HospitalId", "GatewayPaymentId", "AttemptNumber")
+                        .IsUnique()
+                        .HasDatabaseName("UX_HospitalPaymentRecoveryAttempts_PaymentAttempt");
+
+                    b.HasIndex("HospitalId", "Status", "NextRetryAtUtc");
+
+                    b.ToTable("HospitalPaymentRecoveryAttempts", (string)null);
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentRefund", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BillingId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("CashfreeCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CfRefundId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Currency")
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("FailureReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<Guid?>("GatewayIdempotencyKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("GatewayOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayRefundId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime?>("GatewayRequestedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("GatewaySettledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewaySettlementId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayStatus")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("HospitalPaymentTransactionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("LastGatewayCheckAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastRefundReconciliationAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Mode")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Provider")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<int>("RefundReconciliationAttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RefundReconciliationNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<bool>("RefundRequiresManualReview")
+                        .HasColumnType("bit");
+
+                    b.Property<int?>("RequestedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("SettlementAdjustmentAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("SettlementFeeAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("SettlementReconciledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("SettlementReconciliationNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("SettlementReconciliationStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasDefaultValue("Pending");
+
+                    b.Property<decimal?>("SettlementTaxAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GatewayRefundId")
+                        .IsUnique();
+
+                    b.HasIndex("HospitalPaymentTransactionId");
+
+                    b.HasIndex("HospitalId", "GatewaySettlementId")
+                        .HasDatabaseName("IX_HospitalPaymentRefunds_SettlementLookup")
+                        .HasFilter("[GatewaySettlementId] IS NOT NULL");
+
+                    b.HasIndex(new[] { "CashfreeCredentialId", "GatewayIdempotencyKey" }, "UX_HospitalRefund_CashfreeGatewayKey")
+                        .IsUnique()
+                        .HasFilter("[CashfreeCredentialId] IS NOT NULL AND [GatewayIdempotencyKey] IS NOT NULL");
+
+                    b.HasIndex(new[] { "CashfreeCredentialId", "CfRefundId" }, "UX_HospitalRefund_CashfreeRefund")
+                        .IsUnique()
+                        .HasFilter("[CashfreeCredentialId] IS NOT NULL AND [CfRefundId] IS NOT NULL");
+
+                    b.HasIndex(new[] { "HospitalId", "HospitalPaymentTransactionId", "IdempotencyKey" }, "UX_HospitalRefund_CashfreeRequest")
+                        .IsUnique()
+                        .HasFilter("[Provider] = 'Cashfree' AND [IdempotencyKey] IS NOT NULL");
+
+                    b.ToTable("HospitalPaymentRefunds");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentTransaction", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BillingId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("BillingPaymentTransactionId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CapturedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime?>("GatewaySettledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewaySettlementId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("HospitalPaymentOrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("HospitalPaymentQrId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("PaymentSource")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)")
+                        .HasDefaultValue("Order");
+
+                    b.Property<decimal>("RefundedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("SettlementFeeAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("SettlementNetAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("SettlementReconciledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("SettlementReconciliationNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("SettlementReconciliationStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasDefaultValue("Pending");
+
+                    b.Property<decimal?>("SettlementTaxAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BillingId");
+
+                    b.HasIndex("GatewayPaymentId")
+                        .IsUnique();
+
+                    b.HasIndex("HospitalPaymentOrderId");
+
+                    b.HasIndex("HospitalPaymentQrId")
+                        .HasFilter("[HospitalPaymentQrId] IS NOT NULL");
+
+                    b.HasIndex("HospitalId", "BillingId");
+
+                    b.HasIndex("HospitalId", "Mode", "GatewaySettlementId")
+                        .HasDatabaseName("IX_HospitalPaymentTransactions_SettlementLookup")
+                        .HasFilter("[GatewaySettlementId] IS NOT NULL");
+
+                    b.ToTable("HospitalPaymentTransactions", t =>
+                        {
+                            t.HasCheckConstraint("CK_HospitalPaymentTransactions_Source", "([PaymentSource] = 'Order' AND [HospitalPaymentOrderId] IS NOT NULL AND [HospitalPaymentQrId] IS NULL AND [GatewayOrderId] IS NOT NULL) OR ([PaymentSource] = 'Qr' AND [HospitalPaymentQrId] IS NOT NULL AND [HospitalPaymentOrderId] IS NULL AND [GatewayOrderId] IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentWebhookEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal?>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("ApiVersion")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<int?>("BillingId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("CashfreeCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CfLinkId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("CfOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("CfRefundId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Currency")
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("DeduplicationKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<int>("DuplicateDeliveryCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("EventCategory")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("EventId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("FinancialImpactApplied")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("FinancialImpactAppliedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayChargebackId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayDisputeId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime?>("GatewayEventAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayLinkId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayQrId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayRefundId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewaySettlementId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayStatus")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("GatewayVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("GatewayVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("HospitalPaymentDisputeId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("HospitalPaymentLinkId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("HospitalPaymentOrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("HospitalPaymentQrId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("HospitalPaymentRefundId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("HospitalPaymentTransactionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("HospitalSettlementRecordId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime?>("LastDuplicateReceivedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("LastErrorAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("LastProcessingAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastReceivedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastReconciliationAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastRetryAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("NextRetryAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PayloadHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("PayloadSanitized")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("ProcessedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ProcessingAttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ProcessingLeaseExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("ProcessingStartedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ProcessingStatus")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<Guid?>("ProcessingToken")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Provider")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime>("ReceivedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("ReconciledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ReconciliationNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<bool>("RequiresManualReview")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("RetryCount")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("RetryDisabled")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("ReviewNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ReviewedByUserId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("SignatureVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("SignatureVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("WebhookTimestamp")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CashfreeCredentialId");
+
+                    b.HasIndex("HospitalId", "ReceivedAt");
+
+                    b.HasIndex("Mode", "EventId")
+                        .IsUnique();
+
+                    b.HasIndex(new[] { "HospitalId", "EventCategory", "ProcessingStatus", "ReceivedAt" }, "IX_HospitalWebhook_RecoveryQueue");
+
+                    b.HasIndex(new[] { "HospitalId", "Mode", "CashfreeCredentialId", "DeduplicationKey" }, "UX_HospitalWebhook_CashfreeDedup")
+                        .IsUnique()
+                        .HasFilter("[Provider] = 'Cashfree' AND [CashfreeCredentialId] IS NOT NULL AND [DeduplicationKey] IS NOT NULL");
+
+                    b.ToTable("HospitalPaymentWebhookEvents");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalSettlementRecord", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)")
+                        .HasDefaultValue("INR");
+
+                    b.Property<decimal?>("ExpectedGrossAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("ExpectedNetAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("FeeAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewaySettlementTransactionId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayTransactionType")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<decimal>("GrossAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("GrossDifference")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("HospitalPaymentTransactionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime?>("LastReconciliationAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Test");
+
+                    b.Property<decimal>("NetAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("NetDifference")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("ReconciledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ReconciliationAttemptCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("ReconciliationNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("ReconciliationStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasDefaultValue("Pending");
+
+                    b.Property<bool>("RequiresManualReview")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<DateTime>("SettledAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("SettlementId")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<decimal>("TaxAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HospitalPaymentTransactionId");
+
+                    b.HasIndex("HospitalId", "Mode", "SettlementId")
+                        .HasDatabaseName("IX_HospitalSettlementRecords_ModeLookup");
+
+                    b.HasIndex("HospitalId", "SettlementId", "HospitalPaymentTransactionId")
+                        .IsUnique();
+
+                    b.ToTable("HospitalSettlementRecords");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.InvoiceSetting", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AccentColor")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("ClinicAddress")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ClinicEmail")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("ClinicName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("ClinicPhone")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("FooterNote")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("GstNumber")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("HeaderSubtitle")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("HeaderTitle")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("InvoiceTemplate")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("LogoUrl")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("RegistrationNumber")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HospitalId")
+                        .IsUnique();
+
+                    b.ToTable("InvoiceSettings");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.LabOrder", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AppointmentId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Category")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("DoctorId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Instructions")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("LabTestMasterId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("OrderedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("PatientId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("PrescriptionLabTestId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Price")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Priority")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ReferenceRange")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Remarks")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ReportContentType")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ReportFileName")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ReportFilePath")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ResultUnit")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ResultValue")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("SampleCollectedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("SampleType")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("TechnicianUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TestCode")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("TestName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AppointmentId");
+
+                    b.HasIndex("DoctorId");
+
+                    b.HasIndex("LabTestMasterId");
+
+                    b.HasIndex("PatientId");
+
+                    b.HasIndex("PrescriptionLabTestId")
+                        .IsUnique()
+                        .HasFilter("[PrescriptionLabTestId] IS NOT NULL");
+
+                    b.ToTable("LabOrders");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.LabTestMaster", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Category")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Instructions")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<decimal>("Price")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("ReferenceRange")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SampleType")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("TestCode")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("TestName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("TurnaroundHours")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Unit")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("HospitalId", "TestCode")
+                        .IsUnique();
+
+                    b.ToTable("LabTestMasters", "dbo");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.MedicalHistory", b =>
@@ -421,18 +4509,15 @@ namespace Adminclinic.Migrations
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
                     b.Property<string>("Allergies")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("ChronicDiseases")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
                     b.Property<string>("CurrentMedications")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<int>("HospitalId")
@@ -442,7 +4527,6 @@ namespace Adminclinic.Migrations
                         .HasColumnType("int");
 
                     b.Property<string>("Surgeries")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
@@ -452,6 +4536,181 @@ namespace Adminclinic.Migrations
                     b.HasIndex("PatientId");
 
                     b.ToTable("MedicalHistories");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.Medicine", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("BrandName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Category")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("DeactivatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("DosageForm")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("GenericName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Manufacturer")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("MedicineCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("PackSize")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("ReactivatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("RequiresPrescription")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("Strength")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HospitalId", "MedicineCode")
+                        .IsUnique();
+
+                    b.ToTable("Medicines");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.MedicineNote", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("MedicineNotes");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.Notification", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsRead")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsSent")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("PatientId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TargetRoles")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("TargetUsers")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PatientId");
+
+                    b.ToTable("Notifications");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.NotificationRead", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("NotificationId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("ReadAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("SuperAdminId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SuperAdminId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("NotificationId", "SuperAdminId")
+                        .IsUnique()
+                        .HasFilter("[SuperAdminId] IS NOT NULL");
+
+                    b.HasIndex("NotificationId", "UserId")
+                        .IsUnique()
+                        .HasFilter("[UserId] IS NOT NULL");
+
+                    b.ToTable("NotificationReads", t =>
+                        {
+                            t.HasCheckConstraint("CK_NotificationReads_OneRecipient", "([UserId] IS NOT NULL AND [SuperAdminId] IS NULL) OR ([UserId] IS NULL AND [SuperAdminId] IS NOT NULL)");
+                        });
                 });
 
             modelBuilder.Entity("AuthDemo.Models.OtpVerification", b =>
@@ -478,6 +4737,13 @@ namespace Adminclinic.Migrations
                     b.Property<string>("Otp")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasDefaultValue("PasswordReset");
 
                     b.Property<string>("ResetToken")
                         .HasColumnType("nvarchar(max)");
@@ -526,7 +4792,7 @@ namespace Adminclinic.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<int>("HospitalId")
+                    b.Property<int?>("HospitalId")
                         .HasColumnType("int");
 
                     b.Property<string>("Name")
@@ -546,6 +4812,244 @@ namespace Adminclinic.Migrations
                     b.HasIndex("HospitalId");
 
                     b.ToTable("Patients");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PatientAppointmentPayment", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<bool>("AllocationCompleted")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("AllocationCompletedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("AppointmentId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("BillingId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("CapturedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CashfreeCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CfOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("nvarchar(3)");
+
+                    b.Property<DateTime?>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("GatewayIdempotencyKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("GatewayOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<bool>("GatewayPaymentVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("GatewayPaymentVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayStatus")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("HospitalLocalOrderId")
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<long?>("HospitalPaymentTransactionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("LastErrorCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("LastErrorMessage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("LastVerificationAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("LocalOrderId")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<bool>("MerchantIdentityVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("MerchantIdentityVerifiedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("NextVerificationAttemptAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("PatientId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Provider")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ProviderMerchantAccountId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<int?>("RazorpayCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RazorpayOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("RazorpayPaymentId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("RequestFingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<bool>("RequiresManualReview")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("RetryDisabled")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("ReviewNotes")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("VerificationAttemptCount")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("VerifiedPaymentAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BillingId");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("GatewayIdempotencyKey")
+                        .IsUnique()
+                        .HasFilter("[GatewayIdempotencyKey] IS NOT NULL");
+
+                    b.HasIndex("HospitalLocalOrderId")
+                        .IsUnique()
+                        .HasFilter("[HospitalLocalOrderId] IS NOT NULL");
+
+                    b.HasIndex("HospitalPaymentTransactionId")
+                        .IsUnique()
+                        .HasFilter("[HospitalPaymentTransactionId] IS NOT NULL");
+
+                    b.HasIndex("LocalOrderId")
+                        .IsUnique();
+
+                    b.HasIndex("RazorpayCredentialId");
+
+                    b.HasIndex("RazorpayOrderId")
+                        .IsUnique()
+                        .HasFilter("[RazorpayOrderId] IS NOT NULL");
+
+                    b.HasIndex("RazorpayPaymentId")
+                        .IsUnique()
+                        .HasFilter("[RazorpayPaymentId] IS NOT NULL");
+
+                    b.HasIndex("AppointmentId", "Status");
+
+                    b.HasIndex("HospitalPaymentTransactionId", "HospitalId");
+
+                    b.HasIndex("CashfreeCredentialId", "Mode", "CfOrderId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PatientAppointmentPayment_CfOrder")
+                        .HasFilter("[Provider] = 'Cashfree' AND [CashfreeCredentialId] IS NOT NULL AND [CfOrderId] IS NOT NULL");
+
+                    b.HasIndex("CashfreeCredentialId", "Mode", "GatewayOrderId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PatientAppointmentPayment_GatewayOrder")
+                        .HasFilter("[Provider] = 'Cashfree' AND [CashfreeCredentialId] IS NOT NULL AND [GatewayOrderId] IS NOT NULL");
+
+                    b.HasIndex("CashfreeCredentialId", "Mode", "GatewayPaymentId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PatientAppointmentPayment_GatewayPayment")
+                        .HasFilter("[Provider] = 'Cashfree' AND [CashfreeCredentialId] IS NOT NULL AND [GatewayPaymentId] IS NOT NULL");
+
+                    b.HasIndex("Provider", "Mode", "Status", "NextVerificationAttemptAtUtc")
+                        .HasDatabaseName("IX_PatientAppointmentPayment_Recovery");
+
+                    b.HasIndex("HospitalId", "PatientId", "AppointmentId", "Mode", "IdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PatientAppointmentPayment_Attempt")
+                        .HasFilter("[Provider] = 'Cashfree' AND [IdempotencyKey] IS NOT NULL");
+
+                    b.ToTable("PatientAppointmentPayments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PatientAppointmentPayment_Allocation", "[AllocationCompleted] = 0 OR ([Mode] IN ('Test', 'Live') AND [GatewayPaymentVerified] = 1 AND [AllocationCompletedAtUtc] IS NOT NULL AND [HospitalPaymentTransactionId] IS NOT NULL AND [HospitalPaymentTransactionId] > 0 AND [HospitalLocalOrderId] IS NOT NULL AND LEN([HospitalLocalOrderId]) > 0)");
+
+                            t.HasCheckConstraint("CK_PatientAppointmentPayment_CashfreeContext", "[Provider] IS NULL OR [Provider] <> 'Cashfree' OR ([CashfreeCredentialId] IS NOT NULL AND [CashfreeCredentialId] > 0 AND [HospitalId] > 0 AND [PatientId] > 0 AND [AppointmentId] > 0 AND [BranchId] IS NOT NULL AND [BranchId] > 0 AND [BillingId] IS NOT NULL AND [BillingId] > 0 AND [Mode] IN ('Test', 'Live') AND [Currency] = 'INR' AND [Amount] > 0 AND [ProviderMerchantAccountId] IS NOT NULL AND LEN([ProviderMerchantAccountId]) > 0 AND [RazorpayCredentialId] IS NULL AND [RazorpayOrderId] IS NULL AND [RazorpayPaymentId] IS NULL)");
+
+                            t.HasCheckConstraint("CK_PatientAppointmentPayment_Verification", "([MerchantIdentityVerified] = 0 OR [MerchantIdentityVerifiedAtUtc] IS NOT NULL) AND ([GatewayPaymentVerified] = 0 OR ([Provider] IS NOT NULL AND [Provider] = 'Cashfree' AND [MerchantIdentityVerified] = 1 AND [GatewayPaymentVerifiedAtUtc] IS NOT NULL AND [CapturedAt] IS NOT NULL AND [VerifiedPaymentAmount] IS NOT NULL AND [VerifiedPaymentAmount] = [Amount] AND [GatewayOrderId] IS NOT NULL AND LEN([GatewayOrderId]) > 0 AND [GatewayPaymentId] IS NOT NULL AND LEN([GatewayPaymentId]) > 0))");
+                        });
                 });
 
             modelBuilder.Entity("AuthDemo.Models.PatientVitals", b =>
@@ -607,6 +5111,400 @@ namespace Adminclinic.Migrations
                     b.ToTable("PatientVitals");
                 });
 
+            modelBuilder.Entity("AuthDemo.Models.Payment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("AppointmentDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("AppointmentId")
+                        .HasColumnType("int");
+
+                    b.Property<TimeSpan>("AppointmentTime")
+                        .HasColumnType("time");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("DoctorId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PatientId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("PaymentDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PaymentMode")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("TransactionId")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AppointmentId");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("DoctorId");
+
+                    b.HasIndex("PatientId");
+
+                    b.ToTable("Payments");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PharmacyBill", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("PaidAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("PaidAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PaymentMethod")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<int>("PharmacyDispenseId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<decimal>("TotalAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PharmacyDispenseId")
+                        .IsUnique();
+
+                    b.ToTable("PharmacyBills");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PharmacyDispense", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("DispensedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PharmacistUserId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PrescriptionId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PrescriptionId")
+                        .IsUnique();
+
+                    b.ToTable("PharmacyDispenses");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PharmacyDispenseItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("PharmacyDispenseId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PrescriptionItemId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<int>("StockBatchId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PharmacyDispenseId");
+
+                    b.HasIndex("PrescriptionItemId");
+
+                    b.HasIndex("StockBatchId");
+
+                    b.ToTable("PharmacyDispenseItems");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PharmacyOtcSale", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AppointmentId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("BillingId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("CommittedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PharmacistUserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BillingId");
+
+                    b.HasIndex("HospitalId", "BranchId", "AppointmentId");
+
+                    b.ToTable("PharmacyOtcSales");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PharmacyOtcSaleItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("GstPercentage")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<int>("MedicineId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PharmacyOtcSaleId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<int>("StockBatchId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MedicineId");
+
+                    b.HasIndex("PharmacyOtcSaleId");
+
+                    b.HasIndex("StockBatchId");
+
+                    b.ToTable("PharmacyOtcSaleItems", t =>
+                        {
+                            t.HasCheckConstraint("CK_PharmacyOtcSaleItems_Quantity", "[Quantity] > 0");
+                        });
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PharmacyPayment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("PaidAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<int>("PharmacyBillId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ReferenceNumber")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PharmacyBillId");
+
+                    b.HasIndex("HospitalId", "BranchId", "PharmacyBillId");
+
+                    b.ToTable("PharmacyPayments");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PharmacyStockBatch", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("BatchNumber")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("ExpiryDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal?>("GST")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ManufactureDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("MaximumStock")
+                        .HasColumnType("int");
+
+                    b.Property<int>("MedicineId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("MinimumStock")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("PurchasePrice")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("ReorderLevel")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("SellingPrice")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("StorageLocation")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("SupplierCode")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<string>("SupplierName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MedicineId");
+
+                    b.HasIndex("HospitalId", "BranchId", "ExpiryDate");
+
+                    b.HasIndex("HospitalId", "BranchId", "MedicineId", "BatchNumber")
+                        .IsUnique();
+
+                    b.ToTable("PharmacyStockBatches", t =>
+                        {
+                            t.HasCheckConstraint("CK_PharmacyStockBatches_Quantity", "[Quantity] >= 0");
+                        });
+                });
+
             modelBuilder.Entity("AuthDemo.Models.Prescription", b =>
                 {
                     b.Property<int>("Id")
@@ -622,7 +5520,6 @@ namespace Adminclinic.Migrations
                         .HasColumnType("datetime2");
 
                     b.Property<string>("Diagnosis")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<DateTime>("FollowUpDate")
@@ -632,14 +5529,21 @@ namespace Adminclinic.Migrations
                         .HasColumnType("int");
 
                     b.Property<string>("Instructions")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsPrinted")
+                        .HasColumnType("bit");
 
                     b.Property<int>("PatientId")
                         .HasColumnType("int");
 
+                    b.Property<DateTime?>("PrintedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("PrintedByUserId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Status")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
@@ -662,36 +5566,42 @@ namespace Adminclinic.Migrations
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
                     b.Property<string>("Dosage")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Duration")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Frequency")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("MedicineId")
+                        .HasColumnType("int");
+
                     b.Property<string>("MedicineName")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Notes")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("PrescribedQuantity")
+                        .HasColumnType("int");
 
                     b.Property<int>("PrescriptionId")
                         .HasColumnType("int");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("MedicineId");
+
                     b.HasIndex("PrescriptionId");
 
-                    b.ToTable("PrescriptionItems");
+                    b.ToTable("PrescriptionItems", t =>
+                        {
+                            t.HasCheckConstraint("CK_PrescriptionItems_PrescribedQuantity", "[PrescribedQuantity] >= 0");
+                        });
                 });
 
-            modelBuilder.Entity("AuthDemo.Models.Receptionist", b =>
+            modelBuilder.Entity("AuthDemo.Models.PrescriptionLabTest", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
@@ -702,8 +5612,109 @@ namespace Adminclinic.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
-                    b.Property<string>("Email")
+                    b.Property<string>("Instructions")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("PrescriptionId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Priority")
                         .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("TestName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PrescriptionId");
+
+                    b.ToTable("PrescriptionLabTests");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.RazorpayMerchantCredential", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("EncryptedKeySecret")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("EncryptedWebhookSecret")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("KeyId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("MerchantType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("RetiredAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HospitalId", "Mode")
+                        .IsUnique()
+                        .HasFilter("[MerchantType] = 'Hospital' AND [IsActive] = 1");
+
+                    b.HasIndex("MerchantType", "Mode")
+                        .IsUnique()
+                        .HasFilter("[MerchantType] = 'CMS' AND [IsActive] = 1");
+
+                    b.ToTable("RazorpayMerchantCredentials", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_RazorpayCredentials_Hospital", "([MerchantType] = 'CMS' AND [HospitalId] IS NULL) OR ([MerchantType] = 'Hospital' AND [HospitalId] IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_RazorpayCredentials_MerchantType", "[MerchantType] IN ('CMS', 'Hospital')");
+
+                            t.HasCheckConstraint("CK_RazorpayCredentials_Mode", "[Mode] IN ('Test', 'Live')");
+                        });
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.Receptionist", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Email")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<int>("HospitalId")
@@ -713,22 +5724,64 @@ namespace Adminclinic.Migrations
                         .HasColumnType("bit");
 
                     b.Property<string>("Name")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("PasswordHash")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Phone")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("HospitalId");
 
                     b.ToTable("Receptionists");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.RolePermission", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("AdminUserId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("CanCreate")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("CanDelete")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("CanEdit")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("CanView")
+                        .HasColumnType("bit");
+
+                    b.Property<int?>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Module")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("RoleName")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HospitalId", "AdminUserId", "RoleName", "Module")
+                        .IsUnique()
+                        .HasFilter("[HospitalId] IS NOT NULL AND [AdminUserId] IS NOT NULL AND [RoleName] IS NOT NULL AND [Module] IS NOT NULL");
+
+                    b.ToTable("RolePermissions");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.Schedule", b =>
@@ -738,6 +5791,9 @@ namespace Adminclinic.Migrations
                         .HasColumnType("int");
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
 
                     b.Property<TimeSpan>("BreakEnd")
                         .HasColumnType("time");
@@ -749,7 +5805,6 @@ namespace Adminclinic.Migrations
                         .HasColumnType("datetime2");
 
                     b.Property<string>("Days")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<int>("DoctorId")
@@ -759,9 +5814,6 @@ namespace Adminclinic.Migrations
                         .HasColumnType("datetime2");
 
                     b.Property<int>("HospitalId")
-                        .HasColumnType("int");
-
-                    b.Property<int>("SlotDuration")
                         .HasColumnType("int");
 
                     b.Property<DateTime>("StartDate")
@@ -775,11 +5827,75 @@ namespace Adminclinic.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("DoctorId");
 
                     b.HasIndex("HospitalId");
 
                     b.ToTable("Schedules");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.ScheduleOverride", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<TimeSpan?>("BreakEnd")
+                        .HasColumnType("time");
+
+                    b.Property<TimeSpan?>("BreakStart")
+                        .HasColumnType("time");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("Date")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("DoctorId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("OverrideType")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("SourceBranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<TimeSpan?>("WorkEnd")
+                        .HasColumnType("time");
+
+                    b.Property<TimeSpan?>("WorkStart")
+                        .HasColumnType("time");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("DoctorId");
+
+                    b.HasIndex("HospitalId", "DoctorId", "Date", "IsActive");
+
+                    b.ToTable("ScheduleOverrides");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.ScheduleSetting", b =>
@@ -821,25 +5937,102 @@ namespace Adminclinic.Migrations
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
                     b.Property<string>("Address")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("ApplicationName")
-                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ConfigurationNotes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Currency")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("EmailConfigurationNotes")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<bool>("EmailNotificationsEnabled")
                         .HasColumnType("bit");
 
+                    b.Property<string>("EmailStatus")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("FromEmail")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("GatewayProvider")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("GeneralStatus")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("MerchantId")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PaymentConfigurationName")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PaymentConfigurationNotes")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PaymentMode")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PaymentStatus")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("PublicKey")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SecretKey")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SenderName")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SmsApiKey")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SmsApiSecret")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SmsConfigurationName")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SmsConfigurationNotes")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<bool>("SmsNotificationsEnabled")
                         .HasColumnType("bit");
 
+                    b.Property<string>("SmsProvider")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SmsSenderId")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SmsStatus")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SmtpHost")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("SmtpPassword")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("SmtpPort")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SmtpUsername")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<string>("SupportEmail")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("SupportPhone")
-                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Timezone")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<DateTime>("UpdatedAt")
@@ -857,6 +6050,9 @@ namespace Adminclinic.Migrations
                         .HasColumnType("int");
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
@@ -876,11 +6072,361 @@ namespace Adminclinic.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("HospitalId");
 
                     b.HasIndex("UserId");
 
                     b.ToTable("Staffs");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.SubscriptionPlan", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("DailyAppointmentLimit")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(20);
+
+                    b.Property<int>("DurationMonths")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IncludesCms")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IncludesLab")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IncludesPharmacy")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("MaxBranches")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("PlanType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)")
+                        .HasDefaultValue("Basic");
+
+                    b.Property<decimal>("Price")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PlanType", "IncludesCms", "IncludesLab", "IncludesPharmacy", "DurationMonths")
+                        .IsUnique()
+                        .HasDatabaseName("IX_SubscriptionPlans_PlanType_IncludesCms_IncludesLab_IncludesPharmacy_DurationMonths");
+
+                    b.ToTable("SubscriptionPlans");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.SubscriptionPurchase", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime?>("ActivatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("AdminCreationStatus")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<int?>("AdminUserId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("CashfreeCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CfOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<decimal>("FinalPayableAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("GatewayMode")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("GatewayOrderId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("GatewayPaymentId")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime?>("GatewayVerifiedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("GrossNewPlanAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsGatewayPaymentVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("LastPaymentAttemptAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("MobileNumber")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<decimal>("OriginalPaidAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("OriginalSubscriptionId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("PaidAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("PaymentAttemptCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("PaymentFailureReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<Guid?>("PaymentIdempotencyKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("PaymentSessionId")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<string>("PaymentStatus")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("PurchaseType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Initial");
+
+                    b.Property<int>("PurchasedDailyAppointmentLimit")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(20);
+
+                    b.Property<int>("PurchasedDurationMonths")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("PurchasedIncludesCms")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("PurchasedIncludesLab")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("PurchasedIncludesPharmacy")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("PurchasedMaxBranches")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
+                    b.Property<int?>("RazorpayCredentialId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("SubscriptionPlanId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TransactionReference")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<decimal>("UnusedCreditAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("UpgradeMode")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GatewayOrderId")
+                        .IsUnique()
+                        .HasFilter("[GatewayOrderId] IS NOT NULL");
+
+                    b.HasIndex("GatewayPaymentId")
+                        .IsUnique()
+                        .HasFilter("[GatewayPaymentId] IS NOT NULL");
+
+                    b.HasIndex("OriginalSubscriptionId");
+
+                    b.HasIndex("RazorpayCredentialId");
+
+                    b.HasIndex("SubscriptionPlanId");
+
+                    b.HasIndex("TransactionReference")
+                        .IsUnique()
+                        .HasFilter("[TransactionReference] IS NOT NULL");
+
+                    b.HasIndex("AdminUserId", "PaymentStatus");
+
+                    b.HasIndex("Email", "PaymentStatus");
+
+                    b.HasIndex("HospitalId", "ActivatedAt");
+
+                    b.HasIndex("AdminUserId", "HospitalId", "CreatedAt")
+                        .HasDatabaseName("IX_SubscriptionPurchases_AdminHistory");
+
+                    b.HasIndex("PurchaseType", "AdminUserId", "HospitalId");
+
+                    b.HasIndex("HospitalId", "ActivatedAt", "PaymentStatus", "CreatedAt")
+                        .HasDatabaseName("IX_SubscriptionPurchases_ClinicLifecycle");
+
+                    b.HasIndex(new[] { "CashfreeCredentialId", "PaymentIdempotencyKey" }, "UX_SubscriptionPurchase_CashfreeAttempt")
+                        .IsUnique()
+                        .HasFilter("[CashfreeCredentialId] IS NOT NULL AND [PaymentIdempotencyKey] IS NOT NULL");
+
+                    b.HasIndex(new[] { "CashfreeCredentialId", "CfOrderId" }, "UX_SubscriptionPurchase_CashfreeOrder")
+                        .IsUnique()
+                        .HasFilter("[CashfreeCredentialId] IS NOT NULL AND [CfOrderId] IS NOT NULL");
+
+                    b.ToTable("SubscriptionPurchases");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.SubscriptionRequest", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("AdminUserId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("DurationMonths")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<int?>("HospitalId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IncludesCms")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IncludesLab")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IncludesPharmacy")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("MobileNumber")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<DateTime?>("PaidAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PlanName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<int>("SubscriptionPlanId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SubscriptionPlanId");
+
+                    b.HasIndex("Email", "Status");
+
+                    b.ToTable("SubscriptionRequests");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.SuperAdmin", b =>
@@ -895,24 +6441,22 @@ namespace Adminclinic.Migrations
                         .HasColumnType("datetime2");
 
                     b.Property<string>("Email")
-                        .IsRequired()
                         .HasColumnType("nvarchar(450)");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
                     b.Property<string>("Name")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("PasswordHash")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
 
                     b.HasIndex("Email")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("[Email] IS NOT NULL");
 
                     b.ToTable("SuperAdmins");
                 });
@@ -925,6 +6469,9 @@ namespace Adminclinic.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
@@ -932,42 +6479,44 @@ namespace Adminclinic.Migrations
                         .HasColumnType("int");
 
                     b.Property<string>("Email")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
-                    b.Property<int>("HospitalId")
+                    b.Property<bool>("EmailVerified")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(true);
+
+                    b.Property<int?>("HospitalId")
                         .HasColumnType("int");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
                     b.Property<string>("MobileNumber")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<bool>("MustChangePassword")
                         .HasColumnType("bit");
 
                     b.Property<string>("Name")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("PasswordHash")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("Role")
-                        .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BranchId");
 
                     b.HasIndex("HospitalId");
 
                     b.ToTable("Users");
                 });
 
-            modelBuilder.Entity("Notification", b =>
+            modelBuilder.Entity("AuthDemo.Models.UserPermission", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
@@ -975,40 +6524,8 @@ namespace Adminclinic.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<bool>("IsSent")
-                        .HasColumnType("bit");
-
-                    b.Property<string>("Message")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("Recipient")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("Title")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("Type")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.HasKey("Id");
-
-                    b.ToTable("Notifications");
-                });
-
-            modelBuilder.Entity("RolePermission", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
+                    b.Property<int>("AssignedByUserId")
                         .HasColumnType("int");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
                     b.Property<bool>("CanCreate")
                         .HasColumnType("bit");
@@ -1022,21 +6539,181 @@ namespace Adminclinic.Migrations
                     b.Property<bool>("CanView")
                         .HasColumnType("bit");
 
+                    b.Property<int>("HospitalId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Module")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasColumnType("nvarchar(450)");
 
-                    b.Property<string>("RoleName")
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HospitalId");
+
+                    b.HasIndex("UserId", "Module")
+                        .IsUnique();
+
+                    b.ToTable("UserPermissions");
+                });
+
+            modelBuilder.Entity("ChiefComplaint", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
 
-                    b.ToTable("RolePermissions");
+                    b.ToTable("ChiefComplaints");
+                });
+
+            modelBuilder.Entity("ClinicalNoteTemplate", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Notes")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ClinicalNoteTemplates");
+                });
+
+            modelBuilder.Entity("District", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<int>("StateId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StateId");
+
+                    b.ToTable("Districts");
+                });
+
+            modelBuilder.Entity("DoctorQualification", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("DoctorQualifications");
+                });
+
+            modelBuilder.Entity("Dosage", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Dosages");
+                });
+
+            modelBuilder.Entity("Frequency", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Frequencies");
+                });
+
+            modelBuilder.Entity("InstructionTemplate", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("InstructionTemplates");
+                });
+
+            modelBuilder.Entity("State", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("States");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.Appointment", b =>
                 {
+                    b.HasOne("AuthDemo.Models.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("AuthDemo.Models.Doctor", "Doctor")
                         .WithMany()
                         .HasForeignKey("DoctorId")
@@ -1055,11 +6732,39 @@ namespace Adminclinic.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("Branch");
+
                     b.Navigation("Doctor");
 
                     b.Navigation("Hospital");
 
                     b.Navigation("Patient");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.AppointmentDocument", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Appointment", "Appointment")
+                        .WithMany()
+                        .HasForeignKey("AppointmentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Appointment");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.AuditLog", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId");
+
+                    b.HasOne("AuthDemo.Models.Hospital", "Clinic")
+                        .WithMany()
+                        .HasForeignKey("ClinicId");
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("Clinic");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.Billing", b =>
@@ -1070,6 +6775,11 @@ namespace Adminclinic.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("AuthDemo.Models.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("AuthDemo.Models.Doctor", "Doctor")
                         .WithMany()
                         .HasForeignKey("DoctorId")
@@ -1079,7 +6789,7 @@ namespace Adminclinic.Migrations
                     b.HasOne("AuthDemo.Models.Hospital", "Hospital")
                         .WithMany()
                         .HasForeignKey("HospitalId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("AuthDemo.Models.Patient", "Patient")
@@ -1090,11 +6800,120 @@ namespace Adminclinic.Migrations
 
                     b.Navigation("Appointment");
 
+                    b.Navigation("Branch");
+
                     b.Navigation("Doctor");
 
                     b.Navigation("Hospital");
 
                     b.Navigation("Patient");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.BillingPaymentTransaction", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Billing", "Billing")
+                        .WithMany("PaymentTransactions")
+                        .HasForeignKey("BillingId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Billing");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.Branch", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Hospital", "Hospital")
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Hospital");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.CashfreeMerchantCredential", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Hospital", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.City", b =>
+                {
+                    b.HasOne("District", "District")
+                        .WithMany()
+                        .HasForeignKey("DistrictId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("District");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.ClinicSubscription", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Hospital", "Hospital")
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.SubscriptionPlan", "SubscriptionPlan")
+                        .WithMany()
+                        .HasForeignKey("SubscriptionPlanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.ClinicSubscription", "SupersededBySubscription")
+                        .WithMany()
+                        .HasForeignKey("SupersededBySubscriptionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Hospital");
+
+                    b.Navigation("SubscriptionPlan");
+
+                    b.Navigation("SupersededBySubscription");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.CmsGatewaySettlement", b =>
+                {
+                    b.HasOne("AuthDemo.Models.CashfreeMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("CashfreeCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.CmsSubscriptionDispute", b =>
+                {
+                    b.HasOne("AuthDemo.Models.CashfreeMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("CashfreeCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.SubscriptionPurchase", null)
+                        .WithMany()
+                        .HasForeignKey("SubscriptionPurchaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.CmsSubscriptionRefund", b =>
+                {
+                    b.HasOne("AuthDemo.Models.SubscriptionPurchase", null)
+                        .WithMany()
+                        .HasForeignKey("SubscriptionPurchaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.CmsSubscriptionSettlementRecord", b =>
+                {
+                    b.HasOne("AuthDemo.Models.SubscriptionPurchase", null)
+                        .WithMany()
+                        .HasForeignKey("SubscriptionPurchaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AuthDemo.Models.Consultation", b =>
@@ -1126,13 +6945,39 @@ namespace Adminclinic.Migrations
 
             modelBuilder.Entity("AuthDemo.Models.Doctor", b =>
                 {
+                    b.HasOne("AuthDemo.Models.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("AuthDemo.Models.Hospital", "Hospital")
                         .WithMany()
                         .HasForeignKey("HospitalId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("Branch");
+
                     b.Navigation("Hospital");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.DoctorBranch", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.Doctor", "Doctor")
+                        .WithMany()
+                        .HasForeignKey("DoctorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("Doctor");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.DoctorDiagnosis", b =>
@@ -1165,6 +7010,322 @@ namespace Adminclinic.Migrations
                     b.Navigation("Hospital");
                 });
 
+            modelBuilder.Entity("AuthDemo.Models.HospitalChargebackAdjustment", b =>
+                {
+                    b.HasOne("AuthDemo.Models.CashfreeMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("CashfreeCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.HospitalGatewaySettlement", "Settlement")
+                        .WithMany("ChargebackAdjustments")
+                        .HasForeignKey("HospitalGatewaySettlementId", "HospitalId")
+                        .HasPrincipalKey("Id", "HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.HospitalPaymentDispute", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalPaymentDisputeId", "HospitalId")
+                        .HasPrincipalKey("Id", "HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.HospitalPaymentTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalPaymentTransactionId", "HospitalId")
+                        .HasPrincipalKey("Id", "HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.HospitalChargebackAdjustment", null)
+                        .WithMany()
+                        .HasForeignKey("OriginalAdjustmentId", "HospitalId")
+                        .HasPrincipalKey("Id", "HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Settlement");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalGatewaySettlement", b =>
+                {
+                    b.HasOne("AuthDemo.Models.CashfreeMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("CashfreeCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.Hospital", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalMerchantSetting", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Hospital", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentDispute", b =>
+                {
+                    b.HasOne("AuthDemo.Models.CashfreeMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("CashfreeCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.Hospital", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.HospitalPaymentTransaction", "Transaction")
+                        .WithMany()
+                        .HasForeignKey("HospitalPaymentTransactionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Transaction");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentDisputeAction", b =>
+                {
+                    b.HasOne("AuthDemo.Models.CashfreeMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("CashfreeCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.HospitalPaymentDispute", "Dispute")
+                        .WithMany("Actions")
+                        .HasForeignKey("HospitalPaymentDisputeId", "HospitalId")
+                        .HasPrincipalKey("Id", "HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Dispute");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentLink", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Billing", "Billing")
+                        .WithMany()
+                        .HasForeignKey("BillingId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.CashfreeMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("CashfreeCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.HospitalPaymentOrder", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalPaymentOrderId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.HospitalPaymentTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalPaymentTransactionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Billing");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentOrder", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Billing", null)
+                        .WithMany()
+                        .HasForeignKey("BillingId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.CashfreeMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("CashfreeCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.Hospital", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.RazorpayMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("RazorpayCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentQr", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Billing", null)
+                        .WithMany()
+                        .HasForeignKey("BillingId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.Hospital", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.RazorpayMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("RazorpayCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentRefund", b =>
+                {
+                    b.HasOne("AuthDemo.Models.CashfreeMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("CashfreeCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.Hospital", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.HospitalPaymentTransaction", "Transaction")
+                        .WithMany()
+                        .HasForeignKey("HospitalPaymentTransactionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Transaction");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentTransaction", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Billing", null)
+                        .WithMany()
+                        .HasForeignKey("BillingId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.Hospital", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.HospitalPaymentOrder", "Order")
+                        .WithMany()
+                        .HasForeignKey("HospitalPaymentOrderId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.HospitalPaymentQr", "Qr")
+                        .WithMany()
+                        .HasForeignKey("HospitalPaymentQrId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Order");
+
+                    b.Navigation("Qr");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentWebhookEvent", b =>
+                {
+                    b.HasOne("AuthDemo.Models.CashfreeMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("CashfreeCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalSettlementRecord", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Hospital", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.HospitalPaymentTransaction", "Transaction")
+                        .WithMany()
+                        .HasForeignKey("HospitalPaymentTransactionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Transaction");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.InvoiceSetting", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Hospital", "Hospital")
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Hospital");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.LabOrder", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Appointment", "Appointment")
+                        .WithMany()
+                        .HasForeignKey("AppointmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.Doctor", "Doctor")
+                        .WithMany()
+                        .HasForeignKey("DoctorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.LabTestMaster", "LabTestMaster")
+                        .WithMany()
+                        .HasForeignKey("LabTestMasterId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("AuthDemo.Models.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.PrescriptionLabTest", "PrescriptionLabTest")
+                        .WithMany()
+                        .HasForeignKey("PrescriptionLabTestId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Appointment");
+
+                    b.Navigation("Doctor");
+
+                    b.Navigation("LabTestMaster");
+
+                    b.Navigation("Patient");
+
+                    b.Navigation("PrescriptionLabTest");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.LabTestMaster", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.Hospital", "Hospital")
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("Hospital");
+                });
+
             modelBuilder.Entity("AuthDemo.Models.MedicalHistory", b =>
                 {
                     b.HasOne("AuthDemo.Models.Hospital", "Hospital")
@@ -1184,15 +7345,86 @@ namespace Adminclinic.Migrations
                     b.Navigation("Patient");
                 });
 
+            modelBuilder.Entity("AuthDemo.Models.Notification", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Patient");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.NotificationRead", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Notification", "Notification")
+                        .WithMany("NotificationReads")
+                        .HasForeignKey("NotificationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.SuperAdmin", "SuperAdmin")
+                        .WithMany()
+                        .HasForeignKey("SuperAdminId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Notification");
+
+                    b.Navigation("SuperAdmin");
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("AuthDemo.Models.Patient", b =>
                 {
                     b.HasOne("AuthDemo.Models.Hospital", "Hospital")
                         .WithMany()
                         .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Hospital");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PatientAppointmentPayment", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Appointment", "Appointment")
+                        .WithMany()
+                        .HasForeignKey("AppointmentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.Navigation("Hospital");
+                    b.HasOne("AuthDemo.Models.Billing", null)
+                        .WithMany()
+                        .HasForeignKey("BillingId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.CashfreeMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("CashfreeCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.RazorpayMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("RazorpayCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.HospitalPaymentTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalPaymentTransactionId", "HospitalId")
+                        .HasPrincipalKey("Id", "HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Appointment");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.PatientVitals", b =>
@@ -1220,6 +7452,112 @@ namespace Adminclinic.Migrations
                     b.Navigation("Hospital");
 
                     b.Navigation("Patient");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.Payment", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Appointment", "Appointment")
+                        .WithMany()
+                        .HasForeignKey("AppointmentId");
+
+                    b.HasOne("AuthDemo.Models.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.Doctor", "Doctor")
+                        .WithMany()
+                        .HasForeignKey("DoctorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.Patient", "Patient")
+                        .WithMany()
+                        .HasForeignKey("PatientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Appointment");
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("Doctor");
+
+                    b.Navigation("Patient");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PharmacyBill", b =>
+                {
+                    b.HasOne("AuthDemo.Models.PharmacyDispense", null)
+                        .WithMany()
+                        .HasForeignKey("PharmacyDispenseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PharmacyDispenseItem", b =>
+                {
+                    b.HasOne("AuthDemo.Models.PharmacyDispense", null)
+                        .WithMany("Items")
+                        .HasForeignKey("PharmacyDispenseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.PrescriptionItem", null)
+                        .WithMany()
+                        .HasForeignKey("PrescriptionItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.PharmacyStockBatch", null)
+                        .WithMany()
+                        .HasForeignKey("StockBatchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PharmacyOtcSaleItem", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Medicine", null)
+                        .WithMany()
+                        .HasForeignKey("MedicineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.PharmacyOtcSale", "PharmacyOtcSale")
+                        .WithMany("Items")
+                        .HasForeignKey("PharmacyOtcSaleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.PharmacyStockBatch", null)
+                        .WithMany()
+                        .HasForeignKey("StockBatchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("PharmacyOtcSale");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PharmacyPayment", b =>
+                {
+                    b.HasOne("AuthDemo.Models.PharmacyBill", null)
+                        .WithMany()
+                        .HasForeignKey("PharmacyBillId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PharmacyStockBatch", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Medicine", "Medicine")
+                        .WithMany()
+                        .HasForeignKey("MedicineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Medicine");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.Prescription", b =>
@@ -1251,6 +7589,11 @@ namespace Adminclinic.Migrations
 
             modelBuilder.Entity("AuthDemo.Models.PrescriptionItem", b =>
                 {
+                    b.HasOne("AuthDemo.Models.Medicine", null)
+                        .WithMany()
+                        .HasForeignKey("MedicineId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("AuthDemo.Models.Prescription", "Prescription")
                         .WithMany("Medicines")
                         .HasForeignKey("PrescriptionId")
@@ -1260,19 +7603,60 @@ namespace Adminclinic.Migrations
                     b.Navigation("Prescription");
                 });
 
+            modelBuilder.Entity("AuthDemo.Models.PrescriptionLabTest", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Prescription", "Prescription")
+                        .WithMany("LabTests")
+                        .HasForeignKey("PrescriptionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Prescription");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.RazorpayMerchantCredential", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Hospital", null)
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("AuthDemo.Models.Receptionist", b =>
                 {
+                    b.HasOne("AuthDemo.Models.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("AuthDemo.Models.Hospital", "Hospital")
                         .WithMany()
                         .HasForeignKey("HospitalId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("Branch");
+
+                    b.Navigation("Hospital");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.RolePermission", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Hospital", "Hospital")
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Hospital");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.Schedule", b =>
                 {
+                    b.HasOne("AuthDemo.Models.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("AuthDemo.Models.Doctor", "Doctor")
                         .WithMany()
                         .HasForeignKey("DoctorId")
@@ -1285,9 +7669,29 @@ namespace Adminclinic.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.Navigation("Branch");
+
                     b.Navigation("Doctor");
 
                     b.Navigation("Hospital");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.ScheduleOverride", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.Doctor", "Doctor")
+                        .WithMany()
+                        .HasForeignKey("DoctorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("Doctor");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.ScheduleSetting", b =>
@@ -1302,6 +7706,88 @@ namespace Adminclinic.Migrations
                 });
 
             modelBuilder.Entity("AuthDemo.Models.Staff", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.Hospital", "Hospital")
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("AuthDemo.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("Hospital");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.SubscriptionPurchase", b =>
+                {
+                    b.HasOne("AuthDemo.Models.CashfreeMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("CashfreeCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.ClinicSubscription", "OriginalSubscription")
+                        .WithMany()
+                        .HasForeignKey("OriginalSubscriptionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.RazorpayMerchantCredential", null)
+                        .WithMany()
+                        .HasForeignKey("RazorpayCredentialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.SubscriptionPlan", "SubscriptionPlan")
+                        .WithMany()
+                        .HasForeignKey("SubscriptionPlanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("OriginalSubscription");
+
+                    b.Navigation("SubscriptionPlan");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.SubscriptionRequest", b =>
+                {
+                    b.HasOne("AuthDemo.Models.SubscriptionPlan", "SubscriptionPlan")
+                        .WithMany()
+                        .HasForeignKey("SubscriptionPlanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("SubscriptionPlan");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.User", b =>
+                {
+                    b.HasOne("AuthDemo.Models.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AuthDemo.Models.Hospital", "Hospital")
+                        .WithMany()
+                        .HasForeignKey("HospitalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("Hospital");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.UserPermission", b =>
                 {
                     b.HasOne("AuthDemo.Models.Hospital", "Hospital")
                         .WithMany()
@@ -1320,15 +7806,35 @@ namespace Adminclinic.Migrations
                     b.Navigation("User");
                 });
 
-            modelBuilder.Entity("AuthDemo.Models.User", b =>
+            modelBuilder.Entity("District", b =>
                 {
-                    b.HasOne("AuthDemo.Models.Hospital", "Hospital")
+                    b.HasOne("State", "State")
                         .WithMany()
-                        .HasForeignKey("HospitalId")
-                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasForeignKey("StateId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.Navigation("Hospital");
+                    b.Navigation("State");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.Billing", b =>
+                {
+                    b.Navigation("PaymentTransactions");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalGatewaySettlement", b =>
+                {
+                    b.Navigation("ChargebackAdjustments");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.HospitalPaymentDispute", b =>
+                {
+                    b.Navigation("Actions");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.Notification", b =>
+                {
+                    b.Navigation("NotificationReads");
                 });
 
             modelBuilder.Entity("AuthDemo.Models.Patient", b =>
@@ -1338,8 +7844,20 @@ namespace Adminclinic.Migrations
                     b.Navigation("MedicalHistories");
                 });
 
+            modelBuilder.Entity("AuthDemo.Models.PharmacyDispense", b =>
+                {
+                    b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("AuthDemo.Models.PharmacyOtcSale", b =>
+                {
+                    b.Navigation("Items");
+                });
+
             modelBuilder.Entity("AuthDemo.Models.Prescription", b =>
                 {
+                    b.Navigation("LabTests");
+
                     b.Navigation("Medicines");
                 });
 #pragma warning restore 612, 618

@@ -2,27 +2,14 @@
 
 public class CreateConsultationDto
 {
-    // =====================================================
-    // APPOINTMENT
-    // =====================================================
+    public int AppointmentId { get; set; }
 
-    public int AppointmentId
-    { get; set; }
+    public int PatientId { get; set; }
 
-    // =====================================================
-    // PATIENT
-    // =====================================================
+    public string? Diagnosis { get; set; }
 
-    public int PatientId
-    { get; set; }
+    public string? ClinicalNotes { get; set; }
 
-    // =====================================================
-    // DOCTOR NOTES
-    // =====================================================
-
-    public string Diagnosis
-    { get; set; }
-
-    public string ClinicalNotes
-    { get; set; }
+    // Doctor selected diagnostic tests
+    public List<string> DiagnosisTests { get; set; } = new();
 }

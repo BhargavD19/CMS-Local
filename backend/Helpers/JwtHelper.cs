@@ -1,4 +1,4 @@
-﻿using AuthDemo.Models;
+using AuthDemo.Models;
 using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
@@ -15,118 +15,72 @@ public class JwtHelper
         _config = config;
     }
 
-    // =====================================================
-    // USER TOKEN
-    // =====================================================
-
-    public string GenerateToken(User user)
+    private SigningCredentials GetSigningCredentials()
     {
-        var key =
-            new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(
-                    _config["Jwt:Key"]!
-                ));
+        var secret = _config["Jwt:Key"];
+        if (string.IsNullOrWhiteSpace(secret) || Encoding.UTF8.GetByteCount(secret) < 32)
+            throw new InvalidOperationException("Jwt:Key must be configured with at least 32 UTF-8 bytes.");
 
-        var creds =
-            new SigningCredentials(
-                key,
-                SecurityAlgorithms.HmacSha256);
-
-        var claims =
-            new List<Claim>
-            {
-                new Claim(
-                    ClaimTypes.NameIdentifier,
-                    user.Id.ToString()),
-
-                new Claim(
-                    ClaimTypes.Name,
-                    user.Name),
-
-                new Claim(
-                    "email",
-                    user.Email),
-
-                new Claim(
-                    "userId",
-                    user.Id.ToString()),
-
-                new Claim(
-                    ClaimTypes.Role,
-                    user.Role),
-
-                new Claim(
-                    "role",
-                    user.Role),
-
-                new Claim(
-                    "HospitalId",
-                    user.HospitalId.ToString())
-            };
-
-        if (user.DoctorId != null)
-        {
-            claims.Add(
-                new Claim(
-                    "DoctorId",
-                    user.DoctorId.ToString()!));
-        }
-
-        var token =
-            new JwtSecurityToken(
-                claims: claims,
-                expires: DateTime.Now.AddHours(12),
-                signingCredentials: creds);
-
-        return new JwtSecurityTokenHandler()
-            .WriteToken(token);
+        return new SigningCredentials(
+            new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secret)),
+            SecurityAlgorithms.HmacSha256);
     }
 
-    // =====================================================
-    // SUPER ADMIN TOKEN
-    // =====================================================
-
-    public string GenerateSuperAdminToken(
-        SuperAdmin superAdmin)
+    private string WriteToken(IEnumerable<Claim> claims)
     {
-        var key =
-            new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(
-                    _config["Jwt:Key"]!
-                ));
+        var token = new JwtSecurityToken(
+            claims: claims,
+            notBefore: DateTime.UtcNow,
+            expires: DateTime.UtcNow.AddHours(12),
+            signingCredentials: GetSigningCredentials());
 
-        var creds =
-            new SigningCredentials(
-                key,
-                SecurityAlgorithms.HmacSha256);
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
 
-        var claims =
-            new List<Claim>
-            {
-                new Claim(
-                    ClaimTypes.NameIdentifier,
-                    superAdmin.Id.ToString()),
+    // Used by AuthService.LoginAsync and by a future refresh endpoint.
+    // Always pass a User freshly loaded from the database when refreshing.
+    public string GenerateToken(User user)
+    {
+        ArgumentNullException.ThrowIfNull(user);
 
-                new Claim(
-                    ClaimTypes.Name,
-                    superAdmin.Name),
+        var role = user.Role ?? string.Empty;
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new(ClaimTypes.Name, user.Name ?? string.Empty),
+            new("email", user.Email ?? string.Empty),
+            new("userId", user.Id.ToString()),
+            new(ClaimTypes.Role, role),
+            new("role", role)
+        };
 
-                new Claim(
-                    ClaimTypes.Email,
-                    superAdmin.Email),
+        if (!string.Equals(role, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
+        {
+            if (user.HospitalId.HasValue)
+                claims.Add(new Claim("HospitalId", user.HospitalId.Value.ToString()));
 
-                new Claim(
-                    ClaimTypes.Role,
-                    "SuperAdmin")
-            };
+            if (user.BranchId.HasValue)
+                claims.Add(new Claim("BranchId", user.BranchId.Value.ToString()));
 
-        var token =
-            new JwtSecurityToken(
-                claims: claims,
-                expires: DateTime.Now.AddHours(12),
-                signingCredentials: creds);
+            if (user.DoctorId.HasValue)
+                claims.Add(new Claim("DoctorId", user.DoctorId.Value.ToString()));
+        }
 
-        return new JwtSecurityTokenHandler()
-            .WriteToken(token);
+        return WriteToken(claims);
+    }
+
+    public string GenerateSuperAdminToken(SuperAdmin superAdmin)
+    {
+        ArgumentNullException.ThrowIfNull(superAdmin);
+
+        var claims = new List<Claim>
+        {
+            new(ClaimTypes.NameIdentifier, superAdmin.Id.ToString()),
+            new(ClaimTypes.Name, superAdmin.Name ?? string.Empty),
+            new(ClaimTypes.Email, superAdmin.Email ?? string.Empty),
+            new(ClaimTypes.Role, "SuperAdmin")
+        };
+
+        return WriteToken(claims);
     }
 }
