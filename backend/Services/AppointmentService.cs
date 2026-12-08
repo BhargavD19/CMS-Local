@@ -71,7 +71,7 @@ public class AppointmentService : IAppointmentService
     // CREATE APPOINTMENT
     // =====================================================
 
-    public async Task CreateAsync(
+    public async Task<AppointmentBookingResult> CreateAsync(
         BookSlotDto dto,
         int hospitalId)
     {
@@ -83,7 +83,7 @@ public class AppointmentService : IAppointmentService
                 dto.StartTime,
                 out var appointmentStartTime))
         {
-            throw new Exception(
+            throw new ArgumentException(
                 "Invalid StartTime. Use 12-hour format like 09:00 AM or 08:00 PM.");
         }
 
@@ -95,12 +95,12 @@ public class AppointmentService : IAppointmentService
 
         if (doctor == null)
         {
-            throw new Exception("Doctor not found");
+            throw new ArgumentException("Doctor not found");
         }
 
         if (!doctor.IsActive)
         {
-            throw new Exception("Doctor is inactive");
+            throw new InvalidOperationException("Doctor is inactive");
         }
 
         // A doctor may have one primary branch in Doctors.BranchId and
@@ -115,7 +115,7 @@ public class AppointmentService : IAppointmentService
 
         if (!doctorAssignedToBranch)
         {
-            throw new Exception(
+            throw new InvalidOperationException(
                 "Doctor is not assigned to the selected branch");
         }
 
@@ -164,7 +164,7 @@ public class AppointmentService : IAppointmentService
 
 
         if (patient == null)
-            throw new Exception("Patient not found");
+            throw new ArgumentException("Patient not found");
 
 
 
@@ -178,7 +178,7 @@ public class AppointmentService : IAppointmentService
 
 
         if (branch == null)
-            throw new Exception("Invalid branch");
+            throw new ArgumentException("Invalid branch");
 
         // Serialize bookings for the entire clinic, across all branches.
         // Every appointment-writing path must acquire this same Hospital row lock
@@ -192,7 +192,7 @@ public class AppointmentService : IAppointmentService
             .Select(x => x.Id)
             .FirstOrDefaultAsync();
         if (lockedHospitalId == 0)
-            throw new Exception("Clinic not found.");
+            throw new InvalidOperationException("Clinic not found.");
 
         // Resolve the merchant environment from persisted hospital settings.
         // Booking is not payment confirmation: both Test and Live bookings
@@ -237,10 +237,10 @@ public class AppointmentService : IAppointmentService
             .FirstOrDefaultAsync();
 
         if (subscription == null)
-            throw new Exception("An active clinic subscription is required to book appointments.");
+            throw new InvalidOperationException("An active clinic subscription is required to book appointments.");
 
         if (subscription.PurchasedDailyAppointmentLimit <= 0)
-            throw new Exception("Clinic subscription has no valid daily appointment limit.");
+            throw new InvalidOperationException("Clinic subscription has no valid daily appointment limit.");
 
         // Appointment.Date is the scheduled date, not the date of booking.
         // Include all operational statuses (Waiting, Called, InProgress,
@@ -254,7 +254,7 @@ public class AppointmentService : IAppointmentService
             x.Status != "Cancelled");
 
         if (clinicDayCount >= subscription.PurchasedDailyAppointmentLimit)
-            throw new Exception(
+            throw new InvalidOperationException(
                 $"Clinic daily appointment limit reached for {targetDate:yyyy-MM-dd}. " +
                 $"Limit: {subscription.PurchasedDailyAppointmentLimit}, booked: {clinicDayCount}.");
 
@@ -283,7 +283,7 @@ public class AppointmentService : IAppointmentService
             slotDuration);
 
         if (!availability.ok)
-            throw new Exception(availability.message);
+            throw new InvalidOperationException(availability.message);
 
 
         var alreadyBooked =
@@ -298,7 +298,7 @@ public class AppointmentService : IAppointmentService
 
 
         if (alreadyBooked)
-            throw new Exception("Slot already booked");
+            throw new InvalidOperationException("Slot already booked");
 
 
 
@@ -361,6 +361,7 @@ public class AppointmentService : IAppointmentService
 
         // Appointment, OP billing and quota check share one transaction.
         // Billings remain the source of truth for OP revenue.
+        Billing opBill;
 
         try
         {
@@ -369,7 +370,7 @@ public class AppointmentService : IAppointmentService
 
             // Create exactly one OP invoice in the same booking transaction.
             // Cashfree payment allocation will mark this bill paid after verification.
-            var opBill = new Billing
+            opBill = new Billing
             {
                 AppointmentId = appointment.Id,
                 PatientId = appointment.PatientId,
@@ -432,6 +433,15 @@ public class AppointmentService : IAppointmentService
                     appointment.Id, hospitalId);
             }
         }
+
+        return new AppointmentBookingResult(
+            appointment.Id,
+            opBill.Id,
+            appointment.BranchId,
+            appointment.TokenNumber,
+            appointment.ConsultationFee,
+            appointment.PaymentMode ?? paymentMode!,
+            appointment.PaymentStatus);
 
     }
 
@@ -706,7 +716,7 @@ public class AppointmentService : IAppointmentService
 
 
         if (!allowedStatus.Contains(status))
-            throw new Exception("Invalid appointment status");
+            throw new InvalidOperationException("Invalid appointment status");
 
 
 
