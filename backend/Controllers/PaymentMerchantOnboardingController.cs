@@ -33,11 +33,8 @@ public sealed class HospitalPaymentOnboardingController : ControllerBase
         return hospitalId > 0 ? hospitalId : null;
     }
 
-    private Task<bool> HasActiveCredentialsAsync(int hospitalId, string mode) =>
-        _db.RazorpayMerchantCredentials.AsNoTracking().AnyAsync(x =>
-            x.MerchantType == "Hospital" && x.HospitalId == hospitalId &&
-            x.Mode == mode && x.IsActive && x.KeyId != "" &&
-            x.EncryptedKeySecret != "" && x.EncryptedWebhookSecret != "");
+    private Task<bool> HasActiveCredentialsAsync(string provider, int hospitalId, string mode) =>
+        MerchantCredentialLookup.HasActiveCredentialsAsync(_db, provider, CashfreeMerchantCredential.MerchantTypeHospital, hospitalId, mode);
 
     [HttpGet]
     public async Task<IActionResult> Get()
@@ -54,18 +51,33 @@ public sealed class HospitalPaymentOnboardingController : ControllerBase
         var hospitalId = await GetHospitalIdAsync();
         if (!hospitalId.HasValue) return Forbid();
         var setting = await _db.HospitalMerchantSettings.SingleOrDefaultAsync(x => x.HospitalId == hospitalId.Value);
-        if (setting == null) return Conflict(new { message = "Save hospital Razorpay merchant settings before submitting onboarding." });
+        if (setting == null) return Conflict(new { message = "Save hospital merchant settings before submitting onboarding." });
         if (setting.KycStatus == "Approved") return Conflict(new { message = "Merchant is already approved." });
-        if (setting.Mode is not ("Test" or "Live") || !await HasActiveCredentialsAsync(hospitalId.Value, setting.Mode))
-            return Conflict(new { message = "Configure complete active Razorpay credentials for the selected mode before submitting." });
+        if (setting.Mode is not ("Test" or "Live") || !await HasActiveCredentialsAsync(setting.Provider, hospitalId.Value, setting.Mode))
+            return Conflict(new { message = "Configure and verify active merchant credentials for the selected mode before submitting." });
         setting.KycStatus = "Submitted";
         setting.KycSubmittedAt = DateTime.UtcNow;
         setting.KycNotes = null;
         if (int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var actorId))
             _db.AuditLogs.Add(new AuditLog { UserId = actorId, UserName = User.FindFirstValue(ClaimTypes.Name) ?? User.Identity?.Name ?? "Admin", Role = "Admin", ClinicId = hospitalId.Value, Action = "Hospital Payment Merchant Onboarding Submitted", SystemAction = "Hospital merchant KYC/onboarding submitted for Super Admin review.", IsLoginActivity = false, IpAddress = HttpContext.Connection.RemoteIpAddress?.ToString(), Browser = Request.Headers.UserAgent.ToString(), Timestamp = DateTime.UtcNow, LoginTime = DateTime.UtcNow });
         await _db.SaveChangesAsync();
-        return Ok(new { message = "Merchant onboarding submitted for Super Admin review. Razorpay KYC approval still occurs outside this application.", status = setting.KycStatus, submittedAt = setting.KycSubmittedAt });
+        return Ok(new { message = "Merchant onboarding submitted for Super Admin review. Provider KYC approval still occurs outside this application.", status = setting.KycStatus, submittedAt = setting.KycSubmittedAt });
     }
+}
+
+internal static class MerchantCredentialLookup
+{
+    public static Task<bool> HasActiveCredentialsAsync(
+        AppDbContext db, string? provider, string merchantType, int? hospitalId, string mode) =>
+        string.Equals(provider, "Cashfree", StringComparison.Ordinal)
+            ? db.CashfreeMerchantCredentials.AsNoTracking().AnyAsync(x =>
+                x.MerchantType == merchantType && x.HospitalId == hospitalId &&
+                x.Mode == mode && x.IsActive && x.IsVerified && x.RetiredAt == null &&
+                x.EncryptedAppId != "" && x.EncryptedSecretKey != "")
+            : db.RazorpayMerchantCredentials.AsNoTracking().AnyAsync(x =>
+                x.MerchantType == merchantType && x.HospitalId == hospitalId &&
+                x.Mode == mode && x.IsActive && x.KeyId != "" &&
+                x.EncryptedKeySecret != "" && x.EncryptedWebhookSecret != "");
 }
 
 [ApiController]
@@ -76,11 +88,8 @@ public sealed class PlatformPaymentOnboardingController : ControllerBase
     private readonly AppDbContext _db;
     public PlatformPaymentOnboardingController(AppDbContext db) { _db = db; }
 
-    private Task<bool> HasActiveCredentialsAsync(string merchantType, int? hospitalId, string mode) =>
-        _db.RazorpayMerchantCredentials.AsNoTracking().AnyAsync(x =>
-            x.MerchantType == merchantType && x.HospitalId == hospitalId &&
-            x.Mode == mode && x.IsActive && x.KeyId != "" &&
-            x.EncryptedKeySecret != "" && x.EncryptedWebhookSecret != "");
+    private Task<bool> HasActiveCredentialsAsync(string? provider, string merchantType, int? hospitalId, string mode) =>
+        MerchantCredentialLookup.HasActiveCredentialsAsync(_db, provider, merchantType, hospitalId, mode);
 
     private void AddAudit(string action, string detail, int? hospitalId = null)
     {
@@ -121,8 +130,8 @@ public sealed class PlatformPaymentOnboardingController : ControllerBase
             if (setting.KycStatus is not ("Submitted" or "UnderReview"))
                 return Conflict(new { message = "Merchant onboarding must be submitted before approval." });
             if (setting.Mode is not ("Test" or "Live") || string.IsNullOrWhiteSpace(accountId) ||
-                !await HasActiveCredentialsAsync("Hospital", hospitalId, setting.Mode))
-                return Conflict(new { message = "Approval requires a merchant account ID and active database-stored Razorpay credentials for the selected mode." });
+                !await HasActiveCredentialsAsync(setting.Provider, "Hospital", hospitalId, setting.Mode))
+                return Conflict(new { message = "Approval requires a merchant account ID and active database-stored credentials for the selected mode." });
             // An authorized reviewer must independently confirm Razorpay KYC approval.
         }
         setting.KycStatus = dto.Status; setting.ProviderMerchantAccountId = accountId; setting.KycNotes = dto.Notes?.Trim(); setting.KycReviewedAt = DateTime.UtcNow;
@@ -153,8 +162,8 @@ public sealed class PlatformPaymentOnboardingController : ControllerBase
             if (setting.KycStatus is not ("Submitted" or "UnderReview"))
                 return Conflict(new { message = "CMS Owner onboarding must be submitted before approval." });
             if (setting.Mode is not ("Test" or "Live") || string.IsNullOrWhiteSpace(accountId) ||
-                !await HasActiveCredentialsAsync("CMS", null, setting.Mode))
-                return Conflict(new { message = "Approval requires a merchant account ID and active database-stored CMS Razorpay credentials for the selected mode." });
+                !await HasActiveCredentialsAsync(setting.Provider, "CMS", null, setting.Mode))
+                return Conflict(new { message = "Approval requires a merchant account ID and active database-stored CMS credentials for the selected mode." });
             // An authorized reviewer must independently confirm Razorpay KYC approval.
         }
         setting.KycStatus = dto.Status; setting.ProviderMerchantAccountId = accountId; setting.KycNotes = dto.Notes?.Trim(); setting.KycReviewedAt = DateTime.UtcNow;

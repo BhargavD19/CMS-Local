@@ -9,7 +9,6 @@ import {
   deleteAdmin,
   fetchAdmins,
   fetchClinics,
-  fetchUsers,
   saveAdmin,
   syncAdminStaffClinic,
   updateUserStatus,
@@ -207,13 +206,8 @@ function Admins() {
     setError("");
 
     try {
-      const [adminsResult, usersResult] = await Promise.allSettled([
-        fetchAdmins(),
-        fetchUsers(),
-      ]);
-      const adminRows = adminsResult.status === "fulfilled" ? adminsResult.value : [];
-      const userRows = usersResult.status === "fulfilled" ? usersResult.value : [];
-      const mergedRows = mergeAdmins(adminRows, userRows);
+      const adminsResult = await fetchAdmins();
+      const mergedRows = mergeAdmins(adminsResult || [], []);
 
       // Merge locally stored admin phone numbers when the backend omits them.
       const mergedWithSecrets = mergedRows.map((admin) => {
@@ -225,10 +219,6 @@ function Admins() {
       });
 
       setAdmins(mergedWithSecrets);
-
-      if (!mergedRows.length && adminsResult.status === "rejected" && usersResult.status === "rejected") {
-        setError(adminsResult.reason?.message || "Unable to load admins.");
-      }
     } catch (requestError) {
       setError(requestError.message || "Unable to load admins.");
     } finally {
