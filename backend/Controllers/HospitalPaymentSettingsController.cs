@@ -5,6 +5,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -62,6 +63,20 @@ public class HospitalPaymentSettingsController : ControllerBase
         _configuration = configuration;
         _credentialStore = credentialStore;
         _httpClientFactory = httpClientFactory;
+    }
+
+    private bool IsFinancialEnvironmentAllowed(string mode)
+    {
+        var server = _configuration["Payments:SandboxIsolation:Server"]?.Trim();
+        var database = _configuration["Payments:SandboxIsolation:Database"]?.Trim();
+        var hasServer = !string.IsNullOrWhiteSpace(server);
+        var hasDatabase = !string.IsNullOrWhiteSpace(database);
+        if (hasServer != hasDatabase) return false;
+        if (!hasServer) return mode == "Live";
+        if (mode != "Test") return false;
+        var connection = _db.Database.GetDbConnection();
+        return string.Equals(server, connection.DataSource, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(database, connection.Database, StringComparison.OrdinalIgnoreCase);
     }
 
     // Hospital ownership must be verified separately
@@ -168,6 +183,7 @@ public class HospitalPaymentSettingsController : ControllerBase
         setting.KycReviewedAt = null;
     }
 
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [HttpGet]
     public async Task<IActionResult> Get(CancellationToken ct)
     {
@@ -199,6 +215,7 @@ public class HospitalPaymentSettingsController : ControllerBase
         });
     }
 
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [HttpGet("credentials")]
     public async Task<IActionResult> GetCredentials(CancellationToken ct)
     {
@@ -224,6 +241,7 @@ public class HospitalPaymentSettingsController : ControllerBase
     private string Mask(string encrypted)
     {
         try { return _credentialStore.MaskAppId(_credentialStore.DecryptAppId(encrypted)); }
+        catch (CryptographicException) { return "Unavailable"; }
         catch (InvalidOperationException) { return "Unavailable"; }
     }
 
@@ -268,8 +286,10 @@ public class HospitalPaymentSettingsController : ControllerBase
         if (!PaymentModePolicy.IsValidMode(dto.Mode))
             return BadRequest(new { message = "Merchant mode must be Test or Live." });
         if (string.IsNullOrWhiteSpace(dto.MerchantName)) return BadRequest(new { message = "Merchant name is required." });
-        var rotating = dto.AppId != null || dto.SecretKey != null;
-        if (rotating && (string.IsNullOrWhiteSpace(dto.AppId) || string.IsNullOrWhiteSpace(dto.SecretKey)))
+        var hasAppId = !string.IsNullOrWhiteSpace(dto.AppId);
+        var hasSecretKey = !string.IsNullOrWhiteSpace(dto.SecretKey);
+        var rotating = hasAppId || hasSecretKey;
+        if (rotating && (!hasAppId || !hasSecretKey))
             return BadRequest(new { message = "Supply both App ID and Secret Key." });
         if (rotating && dto.IsEnabled) return Conflict(new { message = "Stage new keys before enabling." });
         await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
@@ -278,12 +298,16 @@ public class HospitalPaymentSettingsController : ControllerBase
         if (setting.IsEnabled && (rotating || setting.Mode != dto.Mode))
             return Conflict(new { message = "Disable merchant before rotating or changing mode." });
         var active = await Active(hospitalId, dto.Mode, ct);
-        if (dto.IsEnabled && (active == null || !active.HasStoredCredentials() ||
-            await Credentials(hospitalId).AnyAsync(x => x.Mode == dto.Mode && x.RetiredAt == null && x.Version > active.Version, ct)))
+        var hasPendingRotation = active != null &&
+            await Credentials(hospitalId).AnyAsync(x => x.Mode == dto.Mode &&
+                x.RetiredAt == null && x.Version > active.Version, ct);
+        if (dto.IsEnabled && !IsFinancialEnvironmentAllowed(dto.Mode))
+            return Conflict(new { message = "Selected mode does not match the configured financial environment." });
+        if (dto.IsEnabled && (active == null || !active.HasStoredCredentials() || hasPendingRotation))
             return Conflict(new { message = "Verified active credentials are required." });
         if (dto.IsEnabled && dto.Mode == "Live" && (setting.Mode != dto.Mode || setting.KycStatus != "Approved" || string.IsNullOrWhiteSpace(setting.ProviderMerchantAccountId)))
             return Conflict(new { message = "Live merchant KYC approval is required." });
-        if (setting.Mode != dto.Mode) ResetKyc(setting);
+        if (setting.Mode != dto.Mode || rotating) ResetKyc(setting);
         var now = DateTime.UtcNow;
         setting.MerchantName = dto.MerchantName.Trim();
         setting.Mode = dto.Mode;
@@ -292,12 +316,10 @@ public class HospitalPaymentSettingsController : ControllerBase
         if (rotating) candidate = await Stage(hospitalId, dto.Mode, dto.AppId!, dto.SecretKey!, ct);
         setting.IsEnabled = dto.IsEnabled;
         // A staged replacement must not be represented as verified by an older key.
-        var hasPendingCredential = rotating || (active != null &&
-            await Credentials(hospitalId).AnyAsync(x => x.Mode == dto.Mode &&
-                x.RetiredAt == null && x.Version > active.Version, ct));
-        setting.IsCredentialVerified = !hasPendingCredential && active != null && active.HasStoredCredentials();
-        setting.LastCredentialVerifiedAt = setting.IsCredentialVerified ? active?.LastVerifiedAt : null;
-        setting.CredentialVerificationMessage = setting.IsCredentialVerified ? active?.VerificationMessage : null;
+        var verified = !rotating && !hasPendingRotation && active != null && active.HasStoredCredentials();
+        setting.IsCredentialVerified = verified;
+        setting.LastCredentialVerifiedAt = verified ? active?.LastVerifiedAt : null;
+        setting.CredentialVerificationMessage = verified ? active?.VerificationMessage : null;
         if (dto.IsEnabled) setting.ActivatedAt = now; else setting.DeactivatedAt = now;
         setting.UpdatedAt = now;
         Audit(hospitalId, "Hospital Cashfree Merchant Updated", $"Mode={dto.Mode}; Enabled={dto.IsEnabled}; RotationStaged={rotating}");
@@ -306,7 +328,10 @@ public class HospitalPaymentSettingsController : ControllerBase
         return Ok(new { message = rotating ? "New credentials staged for verification." : "Merchant updated.", credentialId = candidate?.Id, hospitalId, setting.Mode, setting.IsEnabled });
     }
 
-    // Test mode may create an unpaid verification order; Live remains read-only.
+    // Automatically select the latest saved hospital credential. In Test mode,
+    // create an unpaid verification order if no existing order ID is supplied.
+    // Live mode uses a payment-method eligibility query without creating an order.
+    // Explicit order lookup remains available for backward compatibility.
     [HttpPost("test-connection")]
     public async Task<IActionResult> TestConnection([FromBody] TestHospitalCashfreeCredentialsDto dto, CancellationToken ct)
     {
@@ -319,85 +344,33 @@ public class HospitalPaymentSettingsController : ControllerBase
         var snapshot = await _db.HospitalMerchantSettings.AsNoTracking()
             .SingleOrDefaultAsync(x => x.HospitalId == hospitalId, ct);
         if (snapshot == null || snapshot.Provider != "Cashfree")
-            return NotFound(new { message = "Cashfree merchant not found." });
+            return NotFound(new { message = "Cashfree merchant not found. Save credentials first." });
         if (snapshot.IsEnabled || snapshot.Mode != dto.Mode)
-            return Conflict(new { message = "Disable merchant and select the matching mode before verification." });
+            return Conflict(new { message = "Merchant must be disabled and configured for the requested mode." });
 
         var candidate = await Credentials(hospitalId).AsNoTracking()
             .Where(x => x.Mode == dto.Mode && x.RetiredAt == null)
-            .OrderByDescending(x => x.Version)
+            .OrderByDescending(x => x.Version).ThenByDescending(x => x.Id)
             .FirstOrDefaultAsync(ct);
-        if (candidate == null) return NotFound(new { message = "Credential not found." });
+        if (candidate == null) return NotFound(new { message = "Credential not found. Save credentials first." });
         if (dto.CredentialId.HasValue && dto.CredentialId.Value != candidate.Id)
             return Conflict(new { message = "Verify the latest credential version." });
         if (!candidate.HasStoredCredentials())
             return Conflict(new { message = "Stored credentials are missing." });
 
-        var expectedOrderId = dto.OrderId?.Trim();
-        var automatic = string.IsNullOrWhiteSpace(expectedOrderId);
-        if (automatic && dto.Mode != "Test")
-            return BadRequest(new { message = "An existing Cashfree Live order ID is required for Live verification." });
+        if (!IsFinancialEnvironmentAllowed(dto.Mode))
+            return Conflict(new { message = "Selected mode does not match the configured financial environment." });
 
-        try
-        {
-            PaymentModePolicy.EnsureModeAllowed(dto.Mode, candidate.Mode);
-            var root = PaymentModePolicy.GetGatewayBaseUrl(candidate.Mode);
-            // Explicitly prohibit synthetic orders outside the official Sandbox endpoint.
-            if (automatic && !string.Equals(root, "https://sandbox.cashfree.com/pg/", StringComparison.Ordinal))
-                return Conflict(new { message = "Sandbox gateway configuration is invalid." });
+        var orderReference = dto.OrderId?.Trim();
+        var automatic = string.IsNullOrWhiteSpace(orderReference);
+        var eligibilityProbe = automatic && dto.Mode == "Live";
+        var sandboxOrder = automatic && dto.Mode == "Test";
+        if (sandboxOrder)
+            orderReference = $"hosp_verify_{Guid.NewGuid():N}";
 
-            if (automatic)
-                expectedOrderId = $"verify_hosp_{Guid.NewGuid():N}";
-            using var request = new HttpRequestMessage(
-                automatic ? HttpMethod.Post : HttpMethod.Get,
-                new Uri(new Uri(root), automatic ? "orders" : $"orders/{Uri.EscapeDataString(expectedOrderId!)}"));
-            request.Headers.Add("x-client-id", _credentialStore.DecryptAppId(candidate.EncryptedAppId));
-            request.Headers.Add("x-client-secret", _credentialStore.DecryptSecretKey(candidate.EncryptedSecretKey));
-            request.Headers.Add("x-api-version", "2023-08-01");
-            if (automatic)
-            {
-                request.Headers.Add("x-idempotency-key", Guid.NewGuid().ToString());
-                request.Content = JsonContent.Create(new
-                {
-                    order_id = expectedOrderId,
-                    order_amount = 1.00m,
-                    order_currency = "INR",
-                    customer_details = new
-                    {
-                        customer_id = "hospital_credential_verification",
-                        customer_phone = "9999999999"
-                    },
-                    order_note = "Unpaid sandbox credential verification"
-                });
-            }
-            using var client = _httpClientFactory.CreateClient();
-            client.Timeout = TimeSpan.FromSeconds(20);
-            using var response = await client.SendAsync(request, ct);
-            if (!response.IsSuccessStatusCode)
-                return StatusCode(422, new { message = "Cashfree verification unsuccessful. Check credentials, mode and gateway access.", gatewayStatus = (int)response.StatusCode });
-
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-            var order = document.RootElement;
-            if (order.ValueKind != JsonValueKind.Object ||
-                !order.TryGetProperty("order_id", out var orderId) ||
-                orderId.ValueKind != JsonValueKind.String ||
-                !string.Equals(orderId.GetString(), expectedOrderId, StringComparison.Ordinal))
-                return StatusCode(422, new { message = "Cashfree order identity could not be verified." });
-            if (automatic &&
-                (!order.TryGetProperty("order_amount", out var amount) ||
-                 amount.ValueKind != JsonValueKind.Number ||
-                 !amount.TryGetDecimal(out var value) || value != 1.00m ||
-                 !order.TryGetProperty("order_currency", out var currency) ||
-                 currency.ValueKind != JsonValueKind.String || currency.GetString() != "INR" ||
-                 !order.TryGetProperty("order_status", out var status) ||
-                 status.ValueKind != JsonValueKind.String || status.GetString() != "ACTIVE"))
-                return StatusCode(422, new { message = "Cashfree Sandbox verification order response did not match." });
-        }
-        catch (InvalidOperationException) { return Conflict(new { message = "Stored credentials could not be read." }); }
-        catch (JsonException) { return StatusCode(422, new { message = "Invalid Cashfree verification response." }); }
-        catch (FormatException) { return BadRequest(new { message = "Invalid credential format." }); }
-        catch (HttpRequestException) { return StatusCode(502, new { message = "Cashfree connection failed." }); }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return StatusCode(504, new { message = "Cashfree connection timed out." }); }
+        var probeError = await ProbeCashfreeAsync(
+            hospitalId, dto.Mode, candidate, automatic, eligibilityProbe, sandboxOrder, orderReference, ct);
+        if (probeError != null) return probeError;
 
         await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         if (await GetOwnedHospitalIdAsync(ct) != hospitalId) return Forbid();
@@ -416,14 +389,102 @@ public class HospitalPaymentSettingsController : ControllerBase
         await _db.SaveChangesAsync(ct);
         if (!current.IsActive && dto.Mode == "Live") ResetKyc(setting);
         current.IsActive = true; current.IsVerified = true; current.LastVerifiedAt = now;
-        current.VerificationMessage = automatic ? "Cashfree Sandbox order creation succeeded." : "Cashfree order lookup succeeded.";
+        current.VerificationMessage = eligibilityProbe ? "Cashfree Live payment-method eligibility query succeeded." :
+            sandboxOrder ? "Cashfree Sandbox verification order created successfully." : "Cashfree order lookup succeeded.";
         current.ActivatedAt = now; current.UpdatedAt = now;
         setting.IsCredentialVerified = true; setting.LastCredentialVerifiedAt = now;
         setting.CredentialVerificationMessage = current.VerificationMessage; setting.UpdatedAt = now;
         Audit(hospitalId, "Hospital Cashfree Credentials Verified", $"Mode={dto.Mode}; Version={current.Version}");
         await _db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return Ok(new { message = "Cashfree credentials verified. Enable merchant using PUT.", credentialId = current.Id, isVerified = true });
+        return Ok(new { message = "Cashfree credentials verified. Enable merchant using PUT.", credentialId = current.Id, isVerified = true, hospitalId, mode = dto.Mode });
+    }
+
+    private async Task<IActionResult?> ProbeCashfreeAsync(
+        int hospitalId, string requestedMode, CashfreeMerchantCredential candidate,
+        bool automatic, bool eligibilityProbe, bool sandboxOrder, string? orderReference, CancellationToken ct)
+    {
+        try
+        {
+            PaymentModePolicy.EnsureModeAllowed(requestedMode, candidate.Mode);
+            var root = PaymentModePolicy.GetGatewayBaseUrl(candidate.Mode);
+            if (sandboxOrder && !string.Equals(root, "https://sandbox.cashfree.com/pg/", StringComparison.Ordinal))
+                return Conflict(new { message = "Sandbox gateway configuration is invalid." });
+
+            using var request = new HttpRequestMessage(
+                automatic ? HttpMethod.Post : HttpMethod.Get,
+                new Uri(new Uri(root), eligibilityProbe ? "eligibility/payment_methods" :
+                    sandboxOrder ? "orders" : $"orders/{Uri.EscapeDataString(orderReference!)}"));
+            request.Headers.Add("x-client-id", _credentialStore.DecryptAppId(candidate.EncryptedAppId));
+            request.Headers.Add("x-client-secret", _credentialStore.DecryptSecretKey(candidate.EncryptedSecretKey));
+            request.Headers.Add("x-api-version", "2023-08-01");
+            if (eligibilityProbe)
+            {
+                // Read-only eligibility query; no customer order or payment is created.
+                request.Content = JsonContent.Create(new { queries = new { amount = 1000.00m } });
+            }
+            else if (sandboxOrder)
+            {
+                request.Headers.Add("x-idempotency-key", Guid.NewGuid().ToString());
+                request.Content = JsonContent.Create(new
+                {
+                    order_id = orderReference,
+                    order_amount = 1.00m,
+                    order_currency = "INR",
+                    customer_details = new
+                    {
+                        customer_id = $"hospital_{hospitalId}_credential_check",
+                        customer_phone = "9999999999"
+                    },
+                    order_note = "Hospital Sandbox credential verification only - do not pay",
+                    order_expiry_time = DateTimeOffset.UtcNow.AddMinutes(20).ToString("yyyy-MM-ddTHH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture)
+                });
+            }
+
+            using var client = _httpClientFactory.CreateClient();
+            client.Timeout = TimeSpan.FromSeconds(20);
+            using var response = await client.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+                return StatusCode(422, new { message = "Cashfree verification unsuccessful. Check credentials, mode and gateway access.", gatewayStatus = (int)response.StatusCode });
+
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            if (eligibilityProbe)
+            {
+                var methods = document.RootElement;
+                if (methods.ValueKind != JsonValueKind.Array || !methods.EnumerateArray().Any(item =>
+                    item.ValueKind == JsonValueKind.Object &&
+                    item.TryGetProperty("entity_type", out var type) && type.ValueKind == JsonValueKind.String &&
+                    type.GetString() == "payment_methods" &&
+                    item.TryGetProperty("entity_value", out var method) && method.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(method.GetString()) &&
+                    item.TryGetProperty("eligibility", out var eligible) && eligible.ValueKind == JsonValueKind.True))
+                    return StatusCode(422, new { message = "Cashfree did not confirm an eligible payment method. Check merchant access or use an existing order for verification." });
+                return null;
+            }
+
+            var order = document.RootElement;
+            if (order.ValueKind != JsonValueKind.Object ||
+                !order.TryGetProperty("order_id", out var orderId) ||
+                orderId.ValueKind != JsonValueKind.String ||
+                !string.Equals(orderId.GetString(), orderReference, StringComparison.Ordinal))
+                return StatusCode(422, new { message = "Cashfree order identity could not be verified." });
+            if (sandboxOrder &&
+                (!order.TryGetProperty("order_amount", out var amount) ||
+                 amount.ValueKind != JsonValueKind.Number ||
+                 !amount.TryGetDecimal(out var value) || value != 1.00m ||
+                 !order.TryGetProperty("order_currency", out var currency) ||
+                 currency.ValueKind != JsonValueKind.String || currency.GetString() != "INR" ||
+                 !order.TryGetProperty("order_status", out var status) ||
+                 status.ValueKind != JsonValueKind.String || status.GetString() != "ACTIVE"))
+                return StatusCode(422, new { message = "Unexpected Cashfree verification order response." });
+            return null;
+        }
+        catch (CryptographicException) { return Conflict(new { message = "Stored credentials could not be decrypted." }); }
+        catch (InvalidOperationException) { return Conflict(new { message = "Stored credentials could not be read." }); }
+        catch (JsonException) { return StatusCode(502, new { message = "Invalid Cashfree verification response." }); }
+        catch (FormatException) { return BadRequest(new { message = "Invalid credential format." }); }
+        catch (HttpRequestException) { return StatusCode(502, new { message = "Cashfree connection failed." }); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return StatusCode(504, new { message = "Cashfree connection timed out." }); }
     }
 
     [HttpDelete]
