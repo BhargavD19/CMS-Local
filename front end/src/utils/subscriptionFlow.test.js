@@ -1,4 +1,4 @@
-import { mergeCurrentSubscriptionPayment, normalizeClinicSubscription } from "./subscriptionFlow";
+import { mergeCurrentSubscriptionPayment, normalizeClinicSubscription, normalizeScheduledSubscription } from "./subscriptionFlow";
 
 describe("normalizeClinicSubscription", () => {
   test("preserves root clinic and purchase details alongside nested current plan details", () => {
@@ -109,6 +109,101 @@ describe("normalizeClinicSubscription", () => {
       paymentStatus: "Paid",
       paymentReference: "cf-tx-4",
       lastPaymentDate: "2026-12-01T10:47:32Z",
+    });
+  });
+
+  test("normalizes scheduledSubscription directly from API fields", () => {
+    const subscription = normalizeClinicSubscription({
+      currentSubscription: { subscriptionId: 1, planId: 1, status: "Active" },
+      scheduledSubscription: {
+        subscriptionId: 2,
+        planId: 1,
+        planName: "Premium Monthly",
+        planType: "Premium",
+        durationMonths: 1,
+        amount: 9999,
+        startDate: "2027-12-03T09:57:42Z",
+        endDate: "2028-01-03T09:57:42Z",
+        includesCms: true,
+        includesLab: true,
+        includesPharmacy: true,
+        maxBranches: 10,
+        dailyAppointmentLimit: 500,
+        purchaseId: 1,
+        purchaseType: "Renewal",
+        paymentMethod: "UPI",
+        paidAmount: 9999,
+        paymentStatus: "Paid",
+        paymentReference: "1483702989609357824",
+        lastPaymentDate: "2026-12-08T05:47:09Z",
+      },
+    });
+
+    expect(normalizeScheduledSubscription(subscription)).toMatchObject({
+      subscriptionId: 2,
+      planId: 1,
+      planName: "Premium Monthly",
+      planType: "Premium",
+      durationMonths: 1,
+      billingCycle: "Monthly",
+      amount: 9999,
+      paidAmount: 9999,
+      paymentStatus: "Paid",
+      paymentReference: "1483702989609357824",
+      paymentMethod: "UPI",
+      recordSource: "Renewal",
+      status: "Scheduled",
+    });
+  });
+
+  test("falls back to deduplicated renewal/history purchase for scheduledSubscription when API omits payment fields", () => {
+    const subscription = normalizeClinicSubscription({
+      currentSubscription: { subscriptionId: 1, planId: 1, status: "Active" },
+      scheduledSubscription: {
+        subscriptionId: 2,
+        planId: 1,
+        planName: "Premium Monthly",
+        planType: "Premium",
+        amount: 9999,
+        startDate: "2027-12-03T09:57:42Z",
+        endDate: "2028-01-03T09:57:42Z",
+      },
+    });
+    const renewals = [{
+      id: 1,
+      raw: {
+        purchaseId: 1,
+        subscriptionPlanId: 1,
+        amount: 9999,
+        paymentMethod: "UPI",
+        paymentStatus: "Paid",
+        transactionReference: "1483702989609357824",
+        paidAt: "2026-12-08T05:47:09Z",
+        activatedAt: "2026-12-08T05:47:48Z",
+      },
+    }];
+    const history = [{
+      purchaseId: 1,
+      purchaseType: "Renewal",
+      subscriptionPlanId: 1,
+      amount: 9999,
+      paymentMethod: "UPI",
+      paymentStatus: "Paid",
+      paidAt: "2026-12-08T05:47:09Z",
+      activatedAt: "2026-12-08T05:47:48Z",
+    }];
+    const plans = [{ id: 1, name: "Premium Monthly", planType: "Premium", durationMonths: 1, price: 9999, raw: {} }];
+
+    expect(normalizeScheduledSubscription(subscription, history, renewals, plans)).toMatchObject({
+      subscriptionId: 2,
+      durationMonths: 1,
+      billingCycle: "Monthly",
+      paidAmount: 9999,
+      paymentStatus: "Paid",
+      paymentReference: "1483702989609357824",
+      paymentMethod: "UPI",
+      lastPaymentDate: "2026-12-08T05:47:09Z",
+      recordSource: "Renewal",
     });
   });
 });

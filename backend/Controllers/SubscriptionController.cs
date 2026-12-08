@@ -492,7 +492,8 @@ public class SubscriptionController : ControllerBase
             dailyAppointmentLimit = x.PurchasedDailyAppointmentLimit,
             planId = x.SubscriptionPlanId,
             planName = x.SubscriptionPlan != null ? x.SubscriptionPlan.Name : null,
-            planType = x.SubscriptionPlan != null ? x.SubscriptionPlan.PlanType : null
+            planType = x.SubscriptionPlan != null ? x.SubscriptionPlan.PlanType : null,
+            durationMonths = x.SubscriptionPlan != null ? x.SubscriptionPlan.DurationMonths : (int?)null
         });
         var current = await details.Where(x => x.Status == "Active" &&
                 x.StartDate <= now && x.EndDate > now && x.SupersededAt == null)
@@ -566,67 +567,42 @@ public class SubscriptionController : ControllerBase
             }
         }
 
-        // The existing activation paths use the same UTC instant for the
-        // subscription CreatedAt and the purchase ActivatedAt. Match that instant,
-        // plan, clinic, creator and amount; never use the latest pending purchase.
-        // No explicit purchase-to-subscription FK exists in these source models.
-        // Fail closed if historical rows cannot be matched uniquely.
-        string? paymentMethod = null;
-        string? purchaseType = null;
-        int? activePurchaseId = null;
-        decimal? paidAmount = null;
-        string? paymentStatus = null;
-        string? paymentReference = null;
-        DateTime? lastPaymentDate = null;
-        bool? isGatewayPaymentVerified = null;
-        string? gatewayMode = null;
-        if (isAdmin && current != null)
+        var currentPurchase = isAdmin && current != null
+            ? await FindMatchedPurchaseAsync(current.subscriptionId, current.planId, current.Amount, hospitalId, userId, ct)
+            : null;
+        var scheduledPurchase = isAdmin && scheduled != null
+            ? await FindMatchedPurchaseAsync(scheduled.subscriptionId, scheduled.planId, scheduled.Amount, hospitalId, userId, ct)
+            : null;
+
+        var scheduledDetails = scheduled == null ? null : new
         {
-            var subscriptionKey = await _context.ClinicSubscriptions.AsNoTracking()
-                .Where(x => x.Id == current.subscriptionId && x.HospitalId == hospitalId)
-                .Select(x => new { x.CreatedAt, x.CreatedByUserId })
-                .FirstOrDefaultAsync(ct);
-            if (subscriptionKey != null && subscriptionKey.CreatedByUserId == userId)
-            {
-                var matchingPurchases = await _context.SubscriptionPurchases.AsNoTracking()
-                    .Where(x => x.HospitalId == hospitalId && x.AdminUserId == userId &&
-                        x.SubscriptionPlanId == current.planId && x.Amount == current.Amount &&
-                        x.ActivatedAt == subscriptionKey.CreatedAt && x.PaymentStatus == "Paid" &&
-                        x.IsGatewayPaymentVerified &&
-                        (x.PurchaseType == "Initial" || x.PurchaseType == "Renewal" || x.PurchaseType == "Upgrade"))
-                    .Select(x => new
-                    {
-                        x.Id,
-                        x.PaymentMethod,
-                        x.PurchaseType,
-                        x.Amount,
-                        x.PaymentStatus,
-                        x.GatewayPaymentId,
-                        x.TransactionReference,
-                        x.PaidAt,
-                        x.IsGatewayPaymentVerified,
-                        x.GatewayMode
-                    })
-                    .Take(2).ToListAsync(ct);
-                if (matchingPurchases.Count == 1)
-                {
-                    activePurchaseId = matchingPurchases[0].Id;
-                    paymentMethod = matchingPurchases[0].PaymentMethod;
-                    purchaseType = matchingPurchases[0].PurchaseType;
-                    var matched = matchingPurchases[0];
-                    // Report the captured purchase amount, not the gross plan price
-                    // or cumulative payments. Test mode does not collect real money.
-                    paidAmount = matched.Amount;
-                    paymentStatus = matched.PaymentStatus;
-                    paymentReference = !string.IsNullOrWhiteSpace(matched.GatewayPaymentId)
-                        ? matched.GatewayPaymentId : matched.TransactionReference;
-                    lastPaymentDate = matched.PaidAt.HasValue
-                        ? DateTime.SpecifyKind(matched.PaidAt.Value, DateTimeKind.Utc) : null;
-                    isGatewayPaymentVerified = matched.IsGatewayPaymentVerified;
-                    gatewayMode = matched.GatewayMode;
-                }
-            }
-        }
+            scheduled.subscriptionId,
+            scheduled.hospitalId,
+            scheduled.StartDate,
+            scheduled.EndDate,
+            scheduled.Amount,
+            scheduled.Status,
+            scheduled.SupersededAt,
+            scheduled.includesCms,
+            scheduled.includesLab,
+            scheduled.includesPharmacy,
+            scheduled.maxBranches,
+            scheduled.dailyAppointmentLimit,
+            scheduled.planId,
+            scheduled.planName,
+            scheduled.planType,
+            scheduled.durationMonths,
+            purchaseId = scheduledPurchase?.PurchaseId,
+            purchaseType = scheduledPurchase?.PurchaseType,
+            paymentMethod = scheduledPurchase?.PaymentMethod,
+            paidAmount = scheduledPurchase?.PaidAmount,
+            paymentStatus = scheduledPurchase?.PaymentStatus,
+            paymentReference = scheduledPurchase?.PaymentReference,
+            lastPaymentDate = scheduledPurchase?.LastPaymentDate,
+            paidAt = scheduledPurchase?.LastPaymentDate,
+            isGatewayPaymentVerified = scheduledPurchase?.IsGatewayPaymentVerified,
+            gatewayMode = scheduledPurchase?.GatewayMode
+        };
 
         return Ok(new
         {
@@ -639,24 +615,24 @@ public class SubscriptionController : ControllerBase
             email = isAdmin ? currentUser.Email : null,
             mobileNumber = isAdmin ? currentUser.MobileNumber : null,
             address = clinicAddress,
-            paymentMethod,
-            purchaseType,
-            recordSource = purchaseType,
-            activePurchaseId,
-            paidAmount,
-            paymentStatus,
-            paymentReference,
-            lastPaymentDate,
-            paidAt = lastPaymentDate,
-            isGatewayPaymentVerified,
-            gatewayMode,
+            paymentMethod = currentPurchase?.PaymentMethod,
+            purchaseType = currentPurchase?.PurchaseType,
+            recordSource = currentPurchase?.PurchaseType,
+            activePurchaseId = currentPurchase?.PurchaseId,
+            paidAmount = currentPurchase?.PaidAmount,
+            paymentStatus = currentPurchase?.PaymentStatus,
+            paymentReference = currentPurchase?.PaymentReference,
+            lastPaymentDate = currentPurchase?.LastPaymentDate,
+            paidAt = currentPurchase?.LastPaymentDate,
+            isGatewayPaymentVerified = currentPurchase?.IsGatewayPaymentVerified,
+            gatewayMode = currentPurchase?.GatewayMode,
             subscriptionStatus = lifecycle,
             pendingStatus,
             hasSubscriptionHistory = hasHistory,
             hasUnresolvedPurchase,
             currentSubscription = current,
             previousSubscription = current == null ? latest : null,
-            scheduledSubscription = scheduled,
+            scheduledSubscription = scheduledDetails,
             pendingPurchase = pending,
             allowedActions = new
             {
@@ -681,8 +657,78 @@ public class SubscriptionController : ControllerBase
             planId = current?.planId,
             planName = current?.planName,
             planType = current?.planType,
+            durationMonths = current?.durationMonths,
             message = active ? "Active subscription found." : "No active subscription assigned to this clinic."
         });
+    }
+
+    private sealed record MatchedSubscriptionPurchase(
+        int PurchaseId,
+        string? PaymentMethod,
+        string PurchaseType,
+        decimal PaidAmount,
+        string PaymentStatus,
+        string? PaymentReference,
+        DateTime? LastPaymentDate,
+        bool IsGatewayPaymentVerified,
+        string? GatewayMode);
+
+    // The existing activation paths use the same UTC instant for the
+    // subscription CreatedAt and the purchase ActivatedAt. Match that instant,
+    // plan, clinic, creator and amount; fail closed unless uniquely matched.
+    private async Task<MatchedSubscriptionPurchase?> FindMatchedPurchaseAsync(
+        int subscriptionId, int planId, decimal amount, int hospitalId, int adminUserId, CancellationToken ct)
+    {
+        var subscriptionKey = await _context.ClinicSubscriptions.AsNoTracking()
+            .Where(x => x.Id == subscriptionId && x.HospitalId == hospitalId)
+            .Select(x => new { x.CreatedAt, x.CreatedByUserId })
+            .FirstOrDefaultAsync(ct);
+        if (subscriptionKey == null || subscriptionKey.CreatedByUserId != adminUserId)
+            return null;
+
+        var matchingPurchases = await _context.SubscriptionPurchases.AsNoTracking()
+            .Where(x => x.HospitalId == hospitalId && x.AdminUserId == adminUserId &&
+                x.SubscriptionPlanId == planId && x.Amount == amount &&
+                x.ActivatedAt == subscriptionKey.CreatedAt && x.PaymentStatus == "Paid" &&
+                x.IsGatewayPaymentVerified &&
+                (x.PurchaseType == "Initial" || x.PurchaseType == "Renewal" || x.PurchaseType == "Upgrade"))
+            .Select(x => new
+            {
+                x.Id,
+                x.PaymentMethod,
+                x.PurchaseType,
+                x.Amount,
+                x.PaymentStatus,
+                x.GatewayPaymentId,
+                x.TransactionReference,
+                x.PaidAt,
+                x.IsGatewayPaymentVerified,
+                x.GatewayMode
+            })
+            .Take(2).ToListAsync(ct);
+        if (matchingPurchases.Count != 1)
+            return null;
+
+        var matched = matchingPurchases[0];
+        var reference = !string.IsNullOrWhiteSpace(matched.GatewayPaymentId)
+            ? matched.GatewayPaymentId
+            : matched.TransactionReference;
+        var paidAtUtc = matched.PaidAt.HasValue
+            ? DateTime.SpecifyKind(matched.PaidAt.Value, DateTimeKind.Utc)
+            : (DateTime?)null;
+
+        // Report the captured purchase amount, not the gross plan price
+        // or cumulative payments. Test mode does not collect real money.
+        return new MatchedSubscriptionPurchase(
+            matched.Id,
+            matched.PaymentMethod,
+            matched.PurchaseType,
+            matched.Amount,
+            matched.PaymentStatus,
+            reference,
+            paidAtUtc,
+            matched.IsGatewayPaymentVerified,
+            matched.GatewayMode);
     }
 
     // ============================================================
@@ -800,7 +846,10 @@ public class SubscriptionController : ControllerBase
                 planType = x.SubscriptionPlan.PlanType,
                 x.Amount,
                 x.PaymentStatus,
+                status = x.ActivatedAt.HasValue ? "Activated" : x.PaymentStatus,
                 x.PaymentMethod,
+                x.GatewayPaymentId,
+                x.TransactionReference,
                 x.IsGatewayPaymentVerified,
                 x.GatewayMode,
                 x.CreatedAt,
@@ -1548,15 +1597,21 @@ public class SubscriptionController : ControllerBase
             .Select(x => new
             {
                 purchaseId = x.Id,
+                x.PurchaseType,
                 x.SubscriptionPlanId,
                 planName = x.SubscriptionPlan.Name,
                 planType = x.SubscriptionPlan.PlanType,
+                durationMonths = x.PurchasedDurationMonths,
                 x.Amount,
                 x.PurchasedMaxBranches,
                 x.PurchasedDailyAppointmentLimit,
                 x.PaymentMethod,
                 x.PaymentStatus,
+                status = x.ActivatedAt.HasValue ? "Activated" : x.PaymentStatus,
+                x.GatewayPaymentId,
                 x.TransactionReference,
+                x.IsGatewayPaymentVerified,
+                x.GatewayMode,
                 x.PaymentFailureReason,
                 x.PaymentAttemptCount,
                 x.LastPaymentAttemptAt,
