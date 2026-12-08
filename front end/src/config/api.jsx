@@ -1,4 +1,4 @@
-const DEFAULT_API_BASE_URL = "https://tracked-implied-ranked-consent.trycloudflare.com";
+const DEFAULT_API_BASE_URL = " https://gumdrop-familiar-radiator.ngrok-free.dev";
 const DEFAULT_API_ASSET_BASE_URL = DEFAULT_API_BASE_URL;
 export const CMS_GLOBAL_SETTINGS_KEY = "cms_global_settings";
 
