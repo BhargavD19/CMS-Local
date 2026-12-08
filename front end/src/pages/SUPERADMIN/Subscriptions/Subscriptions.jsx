@@ -7,7 +7,7 @@ import SearchFilter from "../../../components/superadmin/SearchFilter";
 import PaymentAdministration from "../../../components/payments/PaymentAdministration";
 import { useToast } from "../../../components/ToastProvider";
 import { formatIndianCurrency } from "../../../utils/format";
-import { fetchAdmins, fetchUsers } from "../superAdminApi";
+import { fetchAdmins } from "../superAdminApi";
 import {
   formatPurchasedModules,
   createAdminSubscriptionPlan,
@@ -158,14 +158,17 @@ function Subscriptions() {
     }
   };
   useEffect(() => {
+    if (showPayments) return;
     loadSubscriptionRequests();
-  }, [loadSubscriptionRequests]);
+  }, [showPayments, loadSubscriptionRequests]);
   useEffect(() => {
+    if (showPayments) return;
     loadPendingPayments();
-  }, [loadPendingPayments]);
+  }, [showPayments, loadPendingPayments]);
   useEffect(() => {
+    if (showPayments) return;
     loadDemoPurchases();
-  }, [loadDemoPurchases]);
+  }, [showPayments, loadDemoPurchases]);
   useEffect(() => {
     setTypeLimits(Object.fromEntries(SUBSCRIPTION_PLAN_TYPES.map(type => {
       const values = [...new Set(plans.filter(plan => plan.planType === type).map(plan => plan.dailyAppointmentLimit))];
@@ -203,19 +206,19 @@ function Subscriptions() {
   }, [pricingPlan, pricing.planType, pricing.includesLab, pricing.includesPharmacy, pricing.months]);
 
   useEffect(() => {
+    if (showPayments) return;
     let active = true;
     const load = async () => {
       setLoading(true);
       setError("");
-      const [adminsResult, usersResult, plansResult, subscriptionsResult] = await Promise.allSettled([
+      const [adminsResult, plansResult, subscriptionsResult] = await Promise.allSettled([
         fetchAdmins(),
-        fetchUsers(),
         fetchAdminSubscriptionPlans(),
         fetchAdminSubscriptions(),
       ]);
       if (!active) return;
 
-      const nextAdmins = getAdminRows(adminsResult.value || [], usersResult.value || []);
+      const nextAdmins = getAdminRows(adminsResult.value || []);
       const nextPlans = plansResult.status === "fulfilled" && plansResult.value?.length ? plansResult.value : [];
       const nextSubscriptions = subscriptionsResult.status === "fulfilled" ? subscriptionsResult.value : [];
       setAdmins(nextAdmins);
@@ -238,7 +241,7 @@ function Subscriptions() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [showPayments]);
 
   const selectedAdmin = admins.find((admin) => admin.email === selectedEmail) || admins[0] || {};
   const selectedPlan = plans.find((plan) => plan.isActive && String(plan.id) === String(form.planId)) || {};
