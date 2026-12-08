@@ -27,15 +27,21 @@ public class AppointmentController
     private readonly AppDbContext
         _context;
 
+    private readonly ILogger<AppointmentController>?
+        _logger;
+
     public AppointmentController(
         IAppointmentService appointmentService,
-        AppDbContext context)
+        AppDbContext context,
+        ILogger<AppointmentController>? logger = null)
     {
         _appointmentService =
             appointmentService;
 
         _context =
             context;
+
+        _logger = logger;
     }
 
 
@@ -125,10 +131,19 @@ public class AppointmentController
 
         try
         {
-            await _appointmentService.CreateAsync(dto, hospitalId);
+            var booked = await _appointmentService.CreateAsync(dto, hospitalId);
             return Ok(new
             {
-                message = "Appointment booked successfully",
+                message = string.Equals(booked.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase)
+                    ? "Appointment booked successfully"
+                    : "Appointment reserved. Complete Cashfree payment to confirm.",
+                appointmentId = booked.AppointmentId,
+                billingId = booked.BillingId,
+                branchId = booked.BranchId,
+                tokenNumber = booked.TokenNumber,
+                consultationFee = booked.ConsultationFee,
+                paymentMode = booked.PaymentMode,
+                paymentStatus = booked.PaymentStatus,
                 appointmentDate = dto.Date.Date.ToString("yyyy-MM-dd"),
                 appointmentTime = dto.StartTime
             });
@@ -142,16 +157,24 @@ public class AppointmentController
             // Booking conflicts and unavailable slots are business-rule errors.
             return Conflict(new { message = ex.Message });
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex)
         {
+            _logger?.LogError(
+                ex,
+                "Database error while booking appointment. HospitalId={HospitalId}, BranchId={BranchId}, DoctorId={DoctorId}, PatientId={PatientId}.",
+                hospitalId, dto.BranchId, dto.DoctorId, dto.PatientId);
             // Do not disclose database implementation details to clients.
             return StatusCode(500, new
             {
                 message = "Appointment could not be saved. Check server logs for the database error."
             });
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            _logger?.LogError(
+                ex,
+                "Unexpected error while booking appointment. HospitalId={HospitalId}, BranchId={BranchId}, DoctorId={DoctorId}, PatientId={PatientId}.",
+                hospitalId, dto.BranchId, dto.DoctorId, dto.PatientId);
             return StatusCode(500, new
             {
                 message = "Unexpected appointment booking error. Check server logs."
@@ -194,6 +217,8 @@ public class AppointmentController
             appointmentId = appointment.Id,
             billingId = bill.Id,
             branchId = bill.BranchId,
+            tokenNumber = appointment.TokenNumber,
+            transactionId = appointment.TransactionId,
             totalAmount = bill.TotalAmount,
             currency = "INR",
             appointmentPaymentStatus = appointment.PaymentStatus,

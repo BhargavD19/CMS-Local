@@ -772,6 +772,11 @@ public sealed class HospitalPaymentAllocationService
                 appointment.PaymentMode =
                     bill.PaymentMode;
 
+                if (string.IsNullOrWhiteSpace(appointment.TransactionId))
+                    appointment.TransactionId = paymentId;
+
+                appointment.PaymentDate ??= now;
+
                 // Do not overwrite completed,
                 // cancelled or other appointment states.
 
