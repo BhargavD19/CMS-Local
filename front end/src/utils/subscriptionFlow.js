@@ -255,6 +255,89 @@ export const mergeCurrentSubscriptionPayment = (subscription, purchaseHistory = 
     paymentHistoryRaw: relatedPurchase,
   };
 };
+export const normalizeScheduledSubscription = (subscription, purchaseHistory = [], renewals = [], plans = []) => {
+  const scheduledRaw = subscription?.raw?.scheduledSubscription ??
+    subscription?.raw?.ScheduledSubscription ??
+    subscription?.scheduledSubscription ??
+    subscription?.ScheduledSubscription;
+  if (!scheduledRaw || typeof scheduledRaw !== "object" || Array.isArray(scheduledRaw)) return null;
+
+  const planId = firstNonEmpty(
+    scheduledRaw.planId, scheduledRaw.PlanId,
+    scheduledRaw.subscriptionPlanId, scheduledRaw.SubscriptionPlanId
+  );
+  const catalogPlan = (Array.isArray(plans) ? plans : []).find((item) => String(item.id) === String(planId));
+  const durationMonths = optionalNumber(scheduledRaw.durationMonths ?? scheduledRaw.DurationMonths ?? catalogPlan?.durationMonths);
+  const amount = optionalNumber(scheduledRaw.amount ?? scheduledRaw.Amount ?? catalogPlan?.price);
+  const startDate = firstNonEmpty(scheduledRaw.startDate, scheduledRaw.StartDate, "");
+  const endDate = firstNonEmpty(scheduledRaw.endDate, scheduledRaw.EndDate, "");
+  const subscriptionId = firstNonEmpty(
+    scheduledRaw.subscriptionId, scheduledRaw.SubscriptionId,
+    scheduledRaw.id, scheduledRaw.Id
+  );
+
+  // Deduplicate candidate records from renewals and purchase history by purchase ID
+  // so the UI can populate scheduled payment details before or after backend updates.
+  const candidates = [];
+  const seenIds = new Set();
+  for (const item of [...(Array.isArray(renewals) ? renewals : []), ...(Array.isArray(purchaseHistory) ? purchaseHistory : [])]) {
+    const rawItem = item?.raw && typeof item.raw === "object" ? item.raw : item;
+    if (!rawItem || typeof rawItem !== "object") continue;
+    const itemId = firstNonEmpty(rawItem.purchaseId, rawItem.PurchaseId, rawItem.id, rawItem.Id, item?.id);
+    const key = itemId ? String(itemId) : "";
+    if (key && seenIds.has(key)) continue;
+    if (key) seenIds.add(key);
+    const activatedAt = firstNonEmpty(rawItem.activatedAt, rawItem.ActivatedAt, item?.activatedAt);
+    if (!activatedAt) continue;
+    const itemPlanId = firstNonEmpty(rawItem.subscriptionPlanId, rawItem.SubscriptionPlanId, rawItem.planId, rawItem.PlanId);
+    const itemAmount = optionalNumber(rawItem.amount ?? rawItem.Amount ?? rawItem.finalPayableAmount ?? rawItem.FinalPayableAmount);
+    if (String(itemPlanId) === String(planId) && (amount == null || itemAmount == null || Number(itemAmount) === Number(amount))) {
+      candidates.push({ rawItem, itemId });
+    }
+  }
+  const matched = candidates.length === 1 ? candidates[0].rawItem : null;
+
+  const paymentMethod = firstNonEmpty(scheduledRaw.paymentMethod, scheduledRaw.PaymentMethod, matched?.paymentMethod, matched?.PaymentMethod, "");
+  const purchaseType = firstNonEmpty(scheduledRaw.purchaseType, scheduledRaw.PurchaseType, scheduledRaw.recordSource, scheduledRaw.RecordSource, matched?.purchaseType, matched?.PurchaseType, matched ? "Renewal" : "");
+  const paidAmount = optionalNumber(firstNonEmpty(scheduledRaw.paidAmount, scheduledRaw.PaidAmount, matched?.amount, matched?.Amount, matched?.paidAmount, matched?.PaidAmount));
+  const paymentStatus = firstNonEmpty(scheduledRaw.paymentStatus, scheduledRaw.PaymentStatus, matched?.paymentStatus, matched?.PaymentStatus, "");
+  const paymentReference = firstNonEmpty(
+    scheduledRaw.paymentReference, scheduledRaw.PaymentReference,
+    scheduledRaw.gatewayPaymentId, scheduledRaw.GatewayPaymentId,
+    matched?.gatewayPaymentId, matched?.GatewayPaymentId,
+    matched?.transactionReference, matched?.TransactionReference,
+    matched?.paymentReference, matched?.PaymentReference, ""
+  );
+  const lastPaymentDate = firstNonEmpty(
+    scheduledRaw.lastPaymentDate, scheduledRaw.LastPaymentDate,
+    scheduledRaw.paidAt, scheduledRaw.PaidAt,
+    matched?.paidAt, matched?.PaidAt,
+    matched?.lastPaymentDate, matched?.LastPaymentDate, ""
+  );
+
+  return {
+    subscriptionId,
+    planId,
+    planName: firstNonEmpty(scheduledRaw.planName, scheduledRaw.PlanName, catalogPlan?.name, ""),
+    planType: firstNonEmpty(scheduledRaw.planType, scheduledRaw.PlanType, catalogPlan?.planType, ""),
+    durationMonths,
+    billingCycle: firstNonEmpty(scheduledRaw.billingCycle, scheduledRaw.BillingCycle, getBillingCycle(durationMonths)),
+    amount,
+    startDate,
+    endDate,
+    status: startDate && new Date(startDate) > new Date() ? "Scheduled" : firstNonEmpty(scheduledRaw.status, scheduledRaw.Status, "Scheduled"),
+    ...readPurchasedEntitlements(scheduledRaw, catalogPlan?.raw || {}),
+    purchaseId: firstNonEmpty(scheduledRaw.purchaseId, scheduledRaw.PurchaseId, matched?.purchaseId, matched?.PurchaseId, matched?.id, matched?.Id, ""),
+    purchaseType,
+    recordSource: purchaseType,
+    paymentMethod,
+    paidAmount,
+    paymentStatus,
+    paymentReference,
+    lastPaymentDate,
+    raw: scheduledRaw,
+  };
+};
 export const readSubscriptionPlans=()=>readStoredJson(SUBSCRIPTION_PLANS_STORAGE_KEY,[]).map(normalizeSubscriptionPlan);
 export const saveSubscriptionPlans=(items)=>writeStoredJson(SUBSCRIPTION_PLANS_STORAGE_KEY,items.map(normalizeSubscriptionPlan));
 export const readLandingSubscriptionRequests=()=>readStoredJson(LANDING_SUBSCRIPTION_REQUESTS_KEY,[]);
