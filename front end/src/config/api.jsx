@@ -1069,8 +1069,7 @@ export const PAYMENT_API_CONTRACTS = {
       "orderId"
     ],
     "required": [
-      "mode",
-      "orderId"
+      "mode"
     ]
   },
   "POST cms-owner/payment-settings/test-connection": {
