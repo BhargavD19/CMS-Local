@@ -873,12 +873,8 @@ public sealed class HospitalPaymentOrderService
             .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
 
         // Hosted payment links reserve invoice funds independently of orders.
-        // Use the same invoice lock as HospitalPaymentLinkService.
-        // Never release a reservation merely because the local expiry passed.
-        var linkRows = _db.HospitalPaymentLinks.AsNoTracking()
-            .Where(x => x.HospitalId == hospitalId && x.BillingId == bill.Id &&
-                x.Provider == "Cashfree" && x.Status != "Paid" &&
-                !(x.Status == "Cancelled" && x.GatewayCancelledAtUtc != null));
+        // Share the exact same reservation filter across orders, links, and cash billing.
+        var linkRows = HospitalPaymentLink.ActiveCashfreeReservations(_db.HospitalPaymentLinks, hospitalId, bill.Id);
 
         if (await linkRows.AnyAsync(x => x.Amount == null || x.Amount <= 0m ||
                 x.Currency != "INR", ct))
@@ -887,7 +883,6 @@ public sealed class HospitalPaymentOrderService
         var paymentLinkReserved = await linkRows.SumAsync(x => x.Amount, ct) ?? 0m;
 
         // A paid link is excluded only after its allocation has been recorded.
-        // Until link allocation is implemented, inconsistent terminal rows block payment.
         if (await _db.HospitalPaymentLinks.AsNoTracking().AnyAsync(x =>
             x.HospitalId == hospitalId && x.BillingId == bill.Id &&
             x.Provider == "Cashfree" && x.Status == "Paid" &&
@@ -998,6 +993,44 @@ public sealed class HospitalPaymentOrderService
             };
         }).ToList();
 
+        var activeLinks = await HospitalPaymentLink
+            .ActiveCashfreeReservations(_db.HospitalPaymentLinks, hospitalId, bill.Id)
+            .OrderByDescending(x => x.CreatedAtUtc)
+            .ThenByDescending(x => x.Id)
+            .ToListAsync(ct);
+
+        var paymentLinks = activeLinks.Select(x =>
+        {
+            var envAllowed = IsFinancialEnvironmentAllowed(x.Mode);
+            var canReconcile = envAllowed &&
+                x.CashfreeCredentialId is > 0 &&
+                !string.IsNullOrWhiteSpace(x.GatewayLinkId);
+            var canRevoke = canReconcile &&
+                x.GatewayIdempotencyKey is not null &&
+                x.GatewayIdempotencyKey != Guid.Empty &&
+                x.Status != HospitalPaymentLink.StatusPaid &&
+                !x.HospitalPaymentOrderId.HasValue;
+
+            return new
+            {
+                paymentLinkId = x.Id,
+                x.GatewayLinkId,
+                x.Amount,
+                x.Currency,
+                x.Mode,
+                x.Status,
+                x.GatewayStatus,
+                x.CreatedAtUtc,
+                x.ExpiresAtUtc,
+                x.GatewayExpiresAtUtc,
+                isExpired = x.IsExpired,
+                isSandbox = x.Mode == PaymentModePolicy.TestMode,
+                paymentLinkUrl = x.IsActive ? x.GatewayPaymentLinkUrl : null,
+                canReconcile,
+                canRevoke
+            };
+        }).ToList();
+
         return new OkObjectResult(new
         {
             billingId = bill.Id,
@@ -1009,7 +1042,8 @@ public sealed class HospitalPaymentOrderService
             reservedPaymentLinkAmount = balance.LinkReserved,
             reservedAmount = balance.TotalReserved,
             availableAmount = Math.Max(0m, balance.Available),
-            orders = items
+            orders = items,
+            paymentLinks
         });
     }
 

@@ -351,4 +351,30 @@ describe('OpBillingUi InvoicePaymentCheckout', () => {
     expect(screen.queryByAltText(/Cashfree UPI QR/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Generate UPI QR' })).toBeEnabled();
   });
+
+  test('displays active payment link reservation notice alongside shared available balance', async () => {
+    jest.spyOn(api, 'loadInvoicePaymentSettings').mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }));
+    jest.spyOn(api, 'fetchInvoiceForCheckout').mockResolvedValueOnce({
+      id: 11,
+      invoiceNumber: 'BILL-11',
+      patientName: 'Meera',
+      totalAmount: 500,
+      paidAmount: 0,
+      outstandingAmount: 500,
+      status: 'Pending',
+    });
+    jest.spyOn(api, 'fetchHospitalBillingOrders').mockResolvedValueOnce({
+      billingId: 11,
+      reservedAmount: 300,
+      reservedPaymentLinkAmount: 300,
+      availableAmount: 200,
+      orders: [],
+    });
+
+    render(<InvoicePaymentCheckout invoice={{ id: 11, invoiceNumber: 'BILL-11', totalAmount: 500, paidAmount: 0, status: 'Pending' }} />);
+
+    expect(await screen.findByRole('region', { name: 'Pending payment links' })).toBeInTheDocument();
+    expect(screen.getByText(/Existing payment link reserving ₹300\.00/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Amount to pay')).toHaveValue(200);
+  });
 });

@@ -1,11 +1,29 @@
 ﻿using System;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
+using System.Linq;
+using Microsoft.EntityFrameworkCore;
 
 namespace AuthDemo.Models;
 
 public class HospitalPaymentLink
 {
+    public static IQueryable<HospitalPaymentLink> ActiveCashfreeReservations(
+        IQueryable<HospitalPaymentLink> source,
+        int hospitalId,
+        int billingId) =>
+        source.AsNoTracking().Where(x =>
+            x.HospitalId == hospitalId &&
+            x.BillingId == billingId &&
+            x.Provider == "Cashfree" &&
+            x.Status != StatusPaid &&
+            !(x.Status == StatusCancelled && x.GatewayCancelledAtUtc != null) &&
+            !(x.Status == StatusExpired &&
+              x.GatewayStatus == "EXPIRED" &&
+              x.ReconciledAtUtc != null &&
+              x.GatewayPaymentId == null &&
+              x.HospitalPaymentOrderId == null &&
+              x.HospitalPaymentTransactionId == null));
     // =====================================================
     // PAYMENT LINK STATUS CONSTANTS
     // =====================================================

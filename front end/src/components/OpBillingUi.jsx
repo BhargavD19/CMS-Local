@@ -593,6 +593,7 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
   });
   const activePendingOrders = (billingOrders?.orders || []).filter(item => item.localOrderId !== order?.localOrderId);
   const reservedAmount = Number(billingOrders?.reservedAmount ?? 0);
+  const reservedPaymentLinkAmount = Number(billingOrders?.reservedPaymentLinkAmount ?? 0);
   const image = order?.kind === 'qr' ? qrImageSource(order.response) : '';
   return <div className="invoice-checkout-overlay" role="dialog" aria-modal="true" aria-label="Invoice payment" onKeyDown={event => {
     if (event.key === 'Escape' && !busy) onClose?.();
@@ -607,6 +608,10 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
       <header className="invoice-checkout-header"><button type="button" className="invoice-checkout-close" aria-label="Close invoice payment" autoFocus onClick={onClose} disabled={busy}><X size={22} /></button><span className="invoice-checkout-eyebrow">INVOICE OUTSTANDING</span><span className={'invoice-checkout-badge ' + (balance === 0 && ready ? 'is-paid' : '')}>{balance === 0 && ready ? 'Paid' : paid > 0 ? 'Partially paid' : 'Sent'}</span><h2>{bill.invoiceNumber || bill.invoiceNo || bill.billNumber || invoice?.invoiceNo || invoice?.billNumber || 'Invoice #' + id}</h2><p>Customer: <strong>{bill.patientName || bill.customerName || invoice?.patientName || 'Patient'}</strong></p><div className="invoice-checkout-totals"><div><span>Total Amount</span><strong>{formatCurrency(total)}</strong></div><div><span>Total Paid</span><strong className="invoice-checkout-paid">{formatCurrency(paid)}</strong></div><div><span>Balance Due</span><strong>{formatCurrency(balance)}</strong></div></div></header>
       <div className="invoice-checkout-body">
         {!ready && !error && <p role="status">Loading current invoice balance...</p>}
+        {balance > 0 && reservedPaymentLinkAmount > 0 && activePendingOrders.length === 0 && <div className="invoice-checkout-pending" role="region" aria-label="Pending payment links">
+          <strong>Existing payment link reserving {formatCurrency(reservedPaymentLinkAmount)}</strong>
+          <p>An active hosted Cashfree payment link is holding {formatCurrency(reservedPaymentLinkAmount)} on this invoice. Available unreserved balance: {formatCurrency(Number(billingOrders?.availableAmount ?? 0))}.</p>
+        </div>}
         {balance > 0 && activePendingOrders.length > 0 && <div className="invoice-checkout-pending" role="region" aria-label="Pending payment requests">
           <strong>Existing payment request reserving {formatCurrency(reservedAmount)}</strong>
           <p>An unpaid Cashfree request is holding part or all of this invoice balance. Verify it if already paid, resume checkout, or cancel it to release the balance for a new UPI QR or payment.</p>
