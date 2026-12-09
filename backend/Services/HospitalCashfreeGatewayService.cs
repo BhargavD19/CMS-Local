@@ -82,7 +82,26 @@ public sealed class HospitalCashfreeGatewayService
         if (body != null) request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
         using var response = await client.SendAsync(request, ct);
         if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"Cashfree request failed (HTTP {(int)response.StatusCode}). Reconcile uncertain mutations before retrying.");
+        {
+            var detail = string.Empty;
+            try
+            {
+                var rawError = await response.Content.ReadAsStringAsync(ct);
+                if (!string.IsNullOrWhiteSpace(rawError))
+                {
+                    using var errDoc = JsonDocument.Parse(rawError);
+                    var code = errDoc.RootElement.TryGetProperty("code", out var cEl) && cEl.ValueKind == JsonValueKind.String ? cEl.GetString() : null;
+                    var msg = errDoc.RootElement.TryGetProperty("message", out var mEl) && mEl.ValueKind == JsonValueKind.String ? mEl.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(code) || !string.IsNullOrWhiteSpace(msg))
+                        detail = $" [{code}: {msg}]";
+                }
+            }
+            catch
+            {
+                // Ignore unparseable gateway error bodies.
+            }
+            throw new InvalidOperationException($"Cashfree request failed (HTTP {(int)response.StatusCode}){detail}. Reconcile uncertain mutations before retrying.");
+        }
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
         return doc.RootElement.Clone();
     }

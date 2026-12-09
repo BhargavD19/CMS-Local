@@ -25,7 +25,6 @@ import {
   fetchInvoiceForCheckout,
   loadInvoicePaymentSettings,
   readInvoicePaymentTemplate,
-  desktopQrClientContext,
 } from '../utils/paymentApi';
 import { unwrapPaymentData, paymentAmount } from '../utils/paymentApi';
 import { runVerifiedCheckout } from '../utils/paymentApi';
@@ -472,7 +471,7 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
     let attempt = attempts.current[fingerprint];
     if (!attempt) { attempt = { key: crypto.randomUUID() }; attempts.current[fingerprint] = attempt; }
     if (order?.kind === 'checkout' && order.response) attempt.response = order.response;
-    if (!attempt.response) attempt.response = await (kind === 'qr' ? createHospitalQr : createHospitalPaymentOrder)({ billingId: Number(id), amount: selectedAmount, idempotencyKey: attempt.key, ...(kind === 'qr' ? desktopQrClientContext() : {}) });
+    if (!attempt.response) attempt.response = await (kind === 'qr' ? createHospitalQr : createHospitalPaymentOrder)({ billingId: Number(id), amount: selectedAmount, idempotencyKey: attempt.key, ...(kind === 'qr' ? qrEnvironment : {}) });
     const response = readOrderResponse(attempt.response);
     const localOrderId = response?.localOrderId ?? response?.order?.localOrderId ?? response?.checkout?.localOrderId;
     if (!localOrderId) throw new Error('The backend did not return a local order ID. Check invoice status before trying again.');

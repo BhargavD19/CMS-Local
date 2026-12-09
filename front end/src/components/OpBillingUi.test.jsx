@@ -63,6 +63,12 @@ describe('OpBillingUi InvoicePaymentCheckout', () => {
   });
 
   test('shows pending Cashfree order reservation, allows cancelling unpaid order, and then generates UPI QR', async () => {
+    const userAgentSpy = jest.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'
+    );
+    const platformSpy = jest.spyOn(window.navigator, 'platform', 'get').mockReturnValue('Win32');
+    expect(userAgentSpy).toBeDefined();
+    expect(platformSpy).toBeDefined();
     jest.spyOn(api, 'loadInvoicePaymentSettings').mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }));
     jest.spyOn(api, 'fetchInvoiceForCheckout').mockResolvedValue({
       id: 8,
