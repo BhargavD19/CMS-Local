@@ -945,3 +945,23 @@ html body :is(.content, .dr-layout-content, .rc-content, .lab-main, .nurse-conte
 @media screen and (max-width: 640px) {
   html body .content .admin-users-header:has(> .admin-heading-search) > .admin-heading-search { flex-basis: 100% !important; min-width: 0 !important; max-width: none !important; order: 3; }
 }
+
+/* Keep the serial-number heading on one line and give the directory rows a consistent height. */
+.admin-users-page .admin-users-table .admin-users-table-head {
+  min-height: 54px !important;
+  height: 54px !important;
+  box-sizing: border-box !important;
+}
+
+.admin-users-page .admin-users-table .admin-users-sno-head {
+  min-width: 64px !important;
+  white-space: nowrap !important;
+  overflow-wrap: normal !important;
+  word-break: keep-all !important;
+  letter-spacing: 0.04em;
+}
+
+.admin-users-page .admin-users-table .admin-users-row {
+  min-height: 56px !important;
+  box-sizing: border-box !important;
+}
