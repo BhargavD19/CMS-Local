@@ -309,8 +309,8 @@ public sealed class HospitalCashfreeGatewayService
             data.Clone(), expiresAt.ToUniversalTime());
     }
 
-    // Fixed amount link transport only. A link may create its own Cashfree orders.
-    // Do not expose via a controller until local link reservations and link-to-order mapping exist.
+    // Fixed amount link transport. Calls Cashfree Hosted Payment Links APIs and verifies
+    // linked orders and payments before link allocation or reservation release.
     public async Task<JsonElement> CreatePaymentLinkAsync(int hospitalId, string mode,
         string linkId, decimal amount, string customerPhone, string purpose,
         DateTimeOffset expiresAt, int credentialId, Guid idempotencyKey,
@@ -442,6 +442,36 @@ public sealed class HospitalCashfreeGatewayService
             }
         }
         return match;
+    }
+
+    /// <summary>
+    /// Verifies that every gateway order created for a Cashfree payment link is unpaid
+    /// and has no successful or in-flight payment attempts before releasing reservations.
+    /// </summary>
+    public async Task<bool> AreAllPaymentLinkOrdersUnpaidAsync(
+        int hospitalId, string mode, string linkId, int credentialId,
+        CancellationToken ct = default)
+    {
+        var orders = await FetchPaymentLinkOrdersAsync(hospitalId, mode, linkId, credentialId, ct);
+        foreach (var row in orders.EnumerateArray())
+        {
+            ct.ThrowIfCancellationRequested();
+            var orderId = Text(row, "order_id");
+            var remoteOrder = await FetchOrderAsync(hospitalId, mode, orderId, credentialId, ct);
+            if (string.Equals(Text(remoteOrder, "order_status"), "PAID", StringComparison.OrdinalIgnoreCase))
+                return false;
+            if (remoteOrder.TryGetProperty("order_amount_paid", out var paidEl) &&
+                paidEl.ValueKind == JsonValueKind.Number &&
+                paidEl.TryGetDecimal(out var paidAmount) &&
+                paidAmount > 0m)
+                return false;
+
+            var attempts = await FetchOrderPaymentsAsync(hospitalId, mode, orderId, credentialId, ct);
+            if (attempts.EnumerateArray().Any(p => Text(p, "payment_status") is not
+                    ("FAILED" or "USER_DROPPED" or "CANCELLED" or "VOID")))
+                return false;
+        }
+        return true;
     }
 
     // rawBody must be the unmodified request bytes; callers must deduplicate events.

@@ -34,6 +34,16 @@ function Results({ value }) {
   </div>;
 }
 
+const rupee = value => '₹' + Number(value || 0).toFixed(2);
+const formatRequestError = failure => {
+  const base = failure?.message || 'Unable to complete the request.';
+  const p = failure?.payload;
+  if (p && p.availableAmount != null) {
+    return `${base} Outstanding ${rupee(p.outstandingAmount)} · Reserved: orders ${rupee(p.reservedOrderAmount)}, QRs ${rupee(p.reservedQrAmount)}, links ${rupee(p.reservedPaymentLinkAmount)} · Available ${rupee(p.availableAmount)}.`;
+  }
+  return base;
+};
+
 function useRequest() {
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -48,7 +58,7 @@ function useRequest() {
       if (value?.success === false || value?.isSuccess === false) throw new Error(value.message || 'The request was not accepted.');
       setResult(response ?? { message: 'Request completed. Refresh the saved status to confirm the result.' });
       return { ok: true, response };
-    } catch (failure) { setError(failure.message || 'Unable to complete the request.'); return { ok: false }; }
+    } catch (failure) { setError(formatRequestError(failure)); return { ok: false }; }
     finally { lock.current = false; setBusy(false); }
   };
   return { busy, error, result, run, setError, setResult };
@@ -434,29 +444,147 @@ function HospitalPaymentTools({ canEdit }) {
   const [amount, setAmount] = useState('');
   const [token, setToken] = useState('');
   const [confirmed, setConfirmed] = useState(false);
+  const [billOverview, setBillOverview] = useState(null);
+  const [overviewBusy, setOverviewBusy] = useState(false);
+  const [overviewError, setOverviewError] = useState('');
   const keys = useRef({});
-  const collectionKey = kind => { const fingerprint = kind + ':' + billingId + ':' + amount; return keys.current[fingerprint] ||= crypto.randomUUID(); };
+  const collectionKey = kind => { const fingerprint = kind + ':' + billingId + ':' + (amount || 'full'); return keys.current[fingerprint] ||= crypto.randomUUID(); };
+  const resetCollectionKey = kind => { delete keys.current[kind + ':' + billingId + ':' + (amount || 'full')]; };
   const amountValue = () => paymentAmount(amount);
+  const optionalAmountValue = () => (String(amount || '').trim() ? paymentAmount(amount) : undefined);
   const billingRecordId = () => Number(positiveRecordId(billingId, 'Billing ID'));
+  const loadBillOverview = async (targetId, { silent = false } = {}) => {
+    const parsed = Number(positiveRecordId(targetId, 'Billing ID'));
+    if (!silent) { setOverviewBusy(true); setOverviewError(''); }
+    try {
+      const response = await api.fetchHospitalBillingOrders(parsed);
+      const data = unwrapPaymentData(response);
+      if (data && typeof data === 'object') setBillOverview({ billingId: parsed, ...data });
+      return data;
+    } catch (failure) {
+      if (!silent) setOverviewError(failure?.message || 'Unable to load invoice reservations.');
+      return null;
+    } finally {
+      if (!silent) setOverviewBusy(false);
+    }
+  };
+  const createCollection = (kind, call) => request.run(async () => {
+    if (!confirmed) throw new Error('Confirm the bill and amount first.');
+    const targetBillId = billingRecordId();
+    try {
+      const response = await call(collectionKey(kind), targetBillId);
+      const created = unwrapPaymentData(response);
+      if (kind === 'link' && created?.paymentLinkId) setRecordId(String(created.paymentLinkId));
+      if (billOverview?.billingId === targetBillId) void loadBillOverview(targetBillId, { silent: true });
+      return response;
+    } catch (failure) {
+      if (failure?.status !== 502) resetCollectionKey(kind);
+      if (failure?.status === 409) void loadBillOverview(targetBillId, { silent: true });
+      throw failure;
+    }
+  });
+  const reconcileLinkRecord = targetId => request.run(async () => {
+    const id = positiveRecordId(targetId, 'Payment link ID');
+    const response = await api.reconcileHospitalPaymentLink(id);
+    if (unwrapPaymentData(response)?.reservationReleased) keys.current = {};
+    if (billOverview?.billingId) await loadBillOverview(billOverview.billingId, { silent: true });
+    return response;
+  });
+  const revokeLinkRecord = targetId => request.run(async () => {
+    if (!window.confirm('Revoke this payment link?')) throw new Error('Revocation cancelled.');
+    const id = positiveRecordId(targetId, 'Payment link ID');
+    const response = await api.revokeHospitalPaymentLink(id);
+    keys.current = {};
+    if (billOverview?.billingId) await loadBillOverview(billOverview.billingId, { silent: true });
+    return response;
+  });
+  const activeOrders = billOverview?.orders || [];
+  const activeLinks = billOverview?.paymentLinks || [];
   return <details open><summary>QR codes, payment links, and public status</summary>
-    <p>Create a bill specific QR request using the entered amount, or a payment link from the saved bill. Payment links can be revoked; public tokens only retrieve payment details and status.</p>
+    <p>Create a bill specific QR request using the entered amount, or a payment link from the saved bill (leave amount empty for the full unreserved balance). Payment links can be revoked; public tokens only retrieve payment details and status.</p>
     <div className="payment-api-grid">
-      <RecordId title="Billing ID" value={billingId} onChange={event => { setBillingId(event.target.value); setConfirmed(false); }} />
-      <Field title="QR amount (₹)"><input type="number" min="0.01" step="0.01" value={amount} onChange={event => { setAmount(event.target.value); setConfirmed(false); }} required /></Field>
+      <RecordId title="Billing ID" value={billingId} onChange={event => { setBillingId(event.target.value); setConfirmed(false); setBillOverview(null); setOverviewError(''); }} />
+      <Field title="QR or link amount (₹)"><input type="number" min="0.01" step="0.01" value={amount} onChange={event => { setAmount(event.target.value); setConfirmed(false); }} /></Field>
     </div>
     <label className="payment-api-check"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Confirm bill and amount before creating a payment request</label>
     <div className="payment-api-actions">
-      <button type="button" disabled={!canEdit || request.busy} onClick={() => request.run(async () => { if (!confirmed) throw new Error('Confirm the bill and amount first.'); return api.createHospitalQr({ billingId: billingRecordId(), amount: amountValue(), idempotencyKey: collectionKey('qr'), ...api.desktopQrClientContext() }); })}>Create Cashfree QR</button>
-      <button type="button" disabled={!canEdit || request.busy} onClick={() => request.run(async () => { if (!confirmed) throw new Error('Confirm the bill and amount first.'); return api.createHospitalPaymentLink({ billingId: billingRecordId(), amount: amountValue(), idempotencyKey: collectionKey('link') }); })}>Create payment link</button>
+      <button type="button" disabled={!canEdit || request.busy} onClick={() => createCollection('qr', (key, id) => api.createHospitalQr({ billingId: id, amount: amountValue(), idempotencyKey: key, ...api.desktopQrClientContext() }))}>Create Cashfree QR</button>
+      <button type="button" disabled={!canEdit || request.busy} onClick={() => createCollection('link', (key, id) => { const entered = optionalAmountValue(); return api.createHospitalPaymentLink({ billingId: id, ...(entered != null ? { amount: entered } : {}), idempotencyKey: key }); })}>Create payment link</button>
+      <button type="button" disabled={request.busy || overviewBusy || !billingId.trim()} onClick={() => loadBillOverview(billingId)}>Check bill reservations</button>
     </div>
+    {overviewBusy && <p role="status">Loading invoice reservations...</p>}
+    {overviewError && <p role="alert">{overviewError}</p>}
+    {billOverview && <section className="payment-workspace-card" aria-label="Invoice reservations">
+      <h3>Invoice #{billOverview.billingId} reservation summary</h3>
+      <dl>
+        <dt>Total</dt><dd>{rupee(billOverview.totalAmount)}</dd>
+        <dt>Paid</dt><dd>{rupee(billOverview.paidAmount)}</dd>
+        <dt>Outstanding</dt><dd>{rupee(billOverview.outstandingAmount)}</dd>
+        <dt>Reserved orders</dt><dd>{rupee(billOverview.reservedOrderAmount)}</dd>
+        <dt>Reserved QRs</dt><dd>{rupee(billOverview.reservedQrAmount)}</dd>
+        <dt>Reserved payment links</dt><dd>{rupee(billOverview.reservedPaymentLinkAmount)}</dd>
+        <dt>Available balance</dt><dd><strong>{rupee(billOverview.availableAmount)}</strong></dd>
+      </dl>
+      {activeOrders.length > 0 && <>
+        <p>Active or pending orders reserving balance on this invoice:</p>
+        <div className="payment-api-results"><table><thead><tr><th>Type</th><th>Amount</th><th>Status</th><th>Order reference</th><th>Expires</th><th>Actions</th></tr></thead><tbody>
+          {activeOrders.map(item => <tr key={item.localOrderId}>
+            <td>{item.isQrOrder ? 'UPI QR' : 'Cashfree Checkout'}</td>
+            <td>{rupee(item.amount)}</td>
+            <td>{item.status}{item.isExpired ? ' (Expired locally)' : ''}</td>
+            <td>{item.gatewayOrderId || item.localOrderId}</td>
+            <td>{item.expiresAt ? formatUtcDateTimeIST(item.expiresAt) : '—'}</td>
+            <td><div className="payment-api-actions">
+              {item.canVerify && <button type="button" disabled={request.busy} onClick={() => request.run(async () => {
+                try {
+                  const res = await (item.isQrOrder ? api.reconcileHospitalQrOrder(item.localOrderId) : api.verifyHospitalPayment({ localOrderId: item.localOrderId }));
+                  await loadBillOverview(billOverview.billingId, { silent: true });
+                  return res;
+                } catch (failure) {
+                  if (failure?.status === 409 && failure?.payload?.status === 'AwaitingPayment') {
+                    await loadBillOverview(billOverview.billingId, { silent: true });
+                    return { message: 'No completed payment found at Cashfree yet. Cancel the unpaid order to release its reserved balance.' };
+                  }
+                  throw failure;
+                }
+              })}>Check Cashfree status</button>}
+              {item.canCancel && <button type="button" disabled={!canEdit || request.busy} onClick={() => request.run(async () => {
+                if (!window.confirm('Cancel this unpaid payment order and release its reserved invoice balance?')) throw new Error('Order cancellation aborted.');
+                const res = await api.cancelHospitalPaymentOrder(item.localOrderId);
+                keys.current = {};
+                await loadBillOverview(billOverview.billingId, { silent: true });
+                return res;
+              })}>Cancel unpaid order</button>}
+            </div></td>
+          </tr>)}
+        </tbody></table></div>
+      </>}
+      {activeLinks.length > 0 && <>
+        <p>Active or unreconciled payment links on this invoice:</p>
+        <div className="payment-api-results"><table><thead><tr><th>Link ID</th><th>Amount</th><th>Status</th><th>Expires</th><th>Link URL</th><th>Actions</th></tr></thead><tbody>
+          {activeLinks.map(item => <tr key={item.paymentLinkId}>
+            <td>{item.paymentLinkId}</td>
+            <td>{rupee(item.amount)}</td>
+            <td>{item.status}{item.gatewayStatus ? ` (${item.gatewayStatus})` : ''}</td>
+            <td>{item.expiresAtUtc ? formatUtcDateTimeIST(item.expiresAtUtc) : '—'}</td>
+            <td>{item.paymentLinkUrl ? <a href={item.paymentLinkUrl} target="_blank" rel="noopener noreferrer">Open payment resource</a> : '—'}</td>
+            <td><div className="payment-api-actions">
+              <button type="button" disabled={request.busy} onClick={() => setRecordId(String(item.paymentLinkId))}>Select ID</button>
+              {item.canReconcile && <button type="button" disabled={!canEdit || request.busy} onClick={() => reconcileLinkRecord(item.paymentLinkId)}>Reconcile</button>}
+              {item.canRevoke && <button type="button" disabled={!canEdit || request.busy} onClick={() => revokeLinkRecord(item.paymentLinkId)}>Revoke</button>}
+            </div></td>
+          </tr>)}
+        </tbody></table></div>
+      </>}
+    </section>}
     <div className="payment-api-grid"><RecordId title="QR ID, local order ID or payment link ID" value={recordId} onChange={event => setRecordId(event.target.value)} /></div>
     <div className="payment-api-actions">
       <button type="button" disabled={request.busy} onClick={() => request.run(() => api.fetchHospitalQr(positiveRecordId(recordId, 'QR ID')))}>Get historical QR details</button>
       <button type="button" disabled={request.busy || !recordId} onClick={() => request.run(() => api.fetchHospitalQrOrder(positiveRecordId(recordId, 'Local order ID')))}>Check QR order status</button>
       <button type="button" disabled={!canEdit || request.busy || !recordId} onClick={() => request.run(() => api.reconcileHospitalQrOrder(positiveRecordId(recordId, 'Local order ID')))}>Reconcile QR payment</button>
       <button type="button" disabled={request.busy || !recordId} onClick={() => request.run(() => api.fetchHospitalPaymentLink(positiveRecordId(recordId, 'Payment link ID')))}>View payment link</button>
-      <button type="button" disabled={!canEdit || request.busy || !recordId} onClick={() => request.run(() => api.reconcileHospitalPaymentLink(positiveRecordId(recordId, 'Payment link ID')))}>Reconcile payment link</button>
-      <button type="button" disabled={!canEdit || request.busy} onClick={() => request.run(async () => { if (!window.confirm('Revoke this payment link?')) throw new Error('Revocation cancelled.'); return api.revokeHospitalPaymentLink(positiveRecordId(recordId, 'Payment link ID')); })}>Revoke payment link</button>
+      <button type="button" disabled={!canEdit || request.busy || !recordId} onClick={() => reconcileLinkRecord(recordId)}>Reconcile payment link</button>
+      <button type="button" disabled={!canEdit || request.busy} onClick={() => revokeLinkRecord(recordId)}>Revoke payment link</button>
     </div>
     <div className="payment-api-grid"><Field title="Public payment token"><input value={token} onChange={event => setToken(event.target.value)} required /></Field></div>
     <div className="payment-api-actions">

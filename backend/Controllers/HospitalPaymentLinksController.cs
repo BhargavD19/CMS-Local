@@ -764,6 +764,13 @@ public sealed class HospitalPaymentLinksController
                        !requiresReview &&
                        !paymentConfirmed,
 
+            paymentLinkUrl = paymentLink.IsActive &&
+                             !requiresReview &&
+                             !paymentConfirmed &&
+                             !historical
+                ? paymentLink.GatewayPaymentLinkUrl
+                : null,
+
             isExpired = paymentLink.IsExpired,
 
             paymentConfirmed,

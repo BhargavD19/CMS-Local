@@ -166,7 +166,17 @@ public sealed class HospitalReconciliationDiscoveryWorker : BackgroundService
                 var verified = await gateway.VerifyPaymentLinkPaymentAsync(link.HospitalId,
                     link.Mode!, link.GatewayLinkId!, link.Amount!.Value,
                     link.CashfreeCredentialId!.Value, lookup.Token);
-                if (verified == null) continue;
+                if (verified == null)
+                {
+                    if (link.ExpiresAtUtc <= DateTime.UtcNow && LinkAllocationEnabled() && AllowedMode(db) == link.Mode)
+                    {
+                        var expiryService = itemScope.ServiceProvider.GetRequiredService<HospitalPaymentLinkService>();
+                        using var expiryTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        expiryTimeout.CancelAfter(TimeSpan.FromMinutes(2));
+                        await expiryService.ReconcileAsync(link.HospitalId, link.Id, expiryTimeout.Token);
+                    }
+                    continue;
+                }
                 if (verified.Amount != link.Amount || verified.Currency != "INR" ||
                     string.IsNullOrWhiteSpace(verified.GatewayPaymentId) ||
                     string.IsNullOrWhiteSpace(verified.GatewayOrderId) ||

@@ -634,10 +634,12 @@ public sealed class HospitalPaymentsController : ControllerBase
                     financialProcessingConfirmed = false
                 });
             }
-            // Link events carry link identity directly under data, not necessarily an order.
+            // Link events carry link identity either directly under data or under data.payment_link.
             if (type == "PAYMENT_LINK_EVENT")
             {
-                var linkId = Value(data, "link_id");
+                var linkPayload = data.TryGetProperty("payment_link", out var nestedLink) &&
+                    nestedLink.ValueKind == JsonValueKind.Object ? nestedLink : data;
+                var linkId = Value(linkPayload, "link_id") ?? Value(data, "link_id");
                 if (!ValidId(linkId)) return BadRequest();
                 var links = await _db.HospitalPaymentLinks.AsNoTracking().Where(x =>
                     x.Provider == "Cashfree" && x.Mode == mode &&
@@ -646,12 +648,14 @@ public sealed class HospitalPaymentsController : ControllerBase
                 var link = links[0];
                 if (!await _gateway.VerifyWebhookSignatureAsync(link.HospitalId, mode, raw,
                     timestamps[0]!, signatures[0]!, link.CashfreeCredentialId!.Value, ct)) return Unauthorized();
-                if (link.CfLinkId != null && Value(data, "cf_link_id") != link.CfLinkId)
+                var cfLinkId = Value(linkPayload, "cf_link_id") ?? Value(data, "cf_link_id");
+                if (link.CfLinkId != null && cfLinkId != link.CfLinkId)
                     return StatusCode(503);
                 // Signed event is a trigger only: the service fetches authoritative gateway evidence.
-                // Non-paid events never release a reservation here.
-                var linkStatus = Value(data, "link_status");
-                if (linkStatus != "PAID") return StatusCode(503, new { received = false, status = "AwaitingReconciliation" });
+                // Non-paid events never release a reservation unless Cashfree confirms EXPIRED/CANCELLED with zero paid/live orders.
+                var linkStatus = Value(linkPayload, "link_status") ?? Value(data, "link_status");
+                if (linkStatus is not ("PAID" or "EXPIRED" or "CANCELLED"))
+                    return StatusCode(503, new { received = false, status = "AwaitingReconciliation" });
                 return await ReconcileLinkWebhookAsync(link, linkService, ct);
             }
             if (!data.TryGetProperty("order", out var orderData)) return StatusCode(503);
@@ -743,7 +747,7 @@ public sealed class HospitalPaymentsController : ControllerBase
             return StatusCode(503);
         }
     }
-    // Acknowledge only a confirmed allocation, not merely a successful HTTP lookup.
+    // Acknowledge only a confirmed allocation or confirmed unpaid link release, not merely an HTTP lookup.
     private async Task<IActionResult> ReconcileLinkWebhookAsync(HospitalPaymentLink link,
         HospitalPaymentLinkService service, CancellationToken ct)
     {
@@ -751,10 +755,23 @@ public sealed class HospitalPaymentsController : ControllerBase
         if (result is OkObjectResult ok && ok.Value != null)
         {
             var body = JsonSerializer.SerializeToElement(ok.Value);
-            if (body.ValueKind == JsonValueKind.Object &&
-                body.TryGetProperty("paymentConfirmed", out var confirmed) &&
-                confirmed.ValueKind == JsonValueKind.True)
-                return Ok(new { received = true, mode = link.Mode, isSandbox = link.Mode == "Test", financialProcessingConfirmed = true, realPaymentConfirmed = link.Mode == "Live" });
+            if (body.ValueKind == JsonValueKind.Object)
+            {
+                var isConfirmed = body.TryGetProperty("paymentConfirmed", out var confirmed) &&
+                    confirmed.ValueKind == JsonValueKind.True;
+                var isReleased = body.TryGetProperty("reservationReleased", out var released) &&
+                    released.ValueKind == JsonValueKind.True;
+                if (isConfirmed || isReleased)
+                    return Ok(new
+                    {
+                        received = true,
+                        mode = link.Mode,
+                        isSandbox = link.Mode == "Test",
+                        financialProcessingConfirmed = isConfirmed,
+                        reservationReleased = isReleased,
+                        realPaymentConfirmed = isConfirmed && link.Mode == "Live"
+                    });
+            }
         }
         return StatusCode(503, new { received = false, status = "ReviewRequired" });
     }

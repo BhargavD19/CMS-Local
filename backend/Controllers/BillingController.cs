@@ -1995,10 +1995,7 @@ public class BillingController : ControllerBase
         var qrs = _context.HospitalPaymentQrs.AsNoTracking().Where(x =>
             x.HospitalId == hospitalId && x.BillingId == billId &&
             (x.Status == "Active" || x.Status == "Creating" || x.Status == "ReviewRequired"));
-        var links = _context.HospitalPaymentLinks.AsNoTracking().Where(x =>
-            x.HospitalId == hospitalId && x.BillingId == billId &&
-            x.Provider == "Cashfree" && x.Status != "Paid" &&
-            !(x.Status == "Cancelled" && x.GatewayCancelledAtUtc != null));
+        var links = HospitalPaymentLink.ActiveCashfreeReservations(_context.HospitalPaymentLinks, hospitalId, billId);
         if (await orders.AnyAsync(x => x.Amount <= 0m) ||
             await qrs.AnyAsync(x => x.Amount <= 0m) ||
             await links.AnyAsync(x => x.Amount == null || x.Amount <= 0m || x.Currency != "INR"))
