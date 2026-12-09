@@ -700,25 +700,22 @@ public class AppointmentService : IAppointmentService
 
 
 
-        var allowedStatus =
-            new[]
-            {
-                "Waiting",
-                "Called",
-                "InProgress",
-                "InConsultation",
-                "PrescriptionAdded",
-                "Completed",
-                "Cancelled",
-                "NoShow"
-            };
+        var canonicalStatus = (status ?? string.Empty).Trim().ToLowerInvariant().Replace(" ", "") switch
+        {
+            "waiting" => "Waiting",
+            "called" => "Called",
+            "inprogress" => "InProgress",
+            "inconsultation" => "InConsultation",
+            "prescriptionadded" => "PrescriptionAdded",
+            "completed" => "Completed",
+            "cancelled" => "Cancelled",
+            "canceled" => "Cancelled",
+            "noshow" => "NoShow",
+            _ => null
+        };
 
-
-
-        if (!allowedStatus.Contains(status))
+        if (canonicalStatus == null)
             throw new InvalidOperationException("Invalid appointment status");
-
-
 
         // Unpaid gateway bookings cannot advance into clinical treatment.
         // Do not release invoice reservations or change payment status here.
@@ -728,10 +725,10 @@ public class AppointmentService : IAppointmentService
 
         if (requiresGatewayPayment &&
             !string.Equals(appointment.PaymentStatus, "Paid", StringComparison.OrdinalIgnoreCase) &&
-            status is not ("Waiting" or "Cancelled" or "NoShow"))
+            canonicalStatus is not ("Waiting" or "Cancelled" or "NoShow"))
             throw new InvalidOperationException("Verify the consultation payment before advancing the appointment.");
 
-        appointment.Status = status;
+        appointment.Status = canonicalStatus;
 
 
         await _context.SaveChangesAsync();
