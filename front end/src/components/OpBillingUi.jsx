@@ -454,7 +454,7 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
   }, [order?.localOrderId, order?.kind, ready]);
   const execute = async action => {
     if (lock.current) return; lock.current = true; setBusy(true); setError(''); setNotice('');
-    try { await action(); } catch (failure) { setError(failure.message || 'Payment could not be completed.'); if (failure?.status === 409) await loadOrders(); }
+    try { await action(); } catch (failure) { setError(failure.message || 'Payment could not be completed.'); if (failure?.status === 409 || failure?.status === 502) await loadOrders(); }
     finally { lock.current = false; setBusy(false); }
   };
   const create = () => execute(async () => {
