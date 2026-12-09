@@ -285,26 +285,37 @@ public class AppointmentController
         var hospitalId =
             GetHospitalId();
 
-        var updated =
-            await _appointmentService
-                .UpdateStatusAsync(
-                    id,
-                    status,
-                    hospitalId
-                );
-
-        if (!updated)
+        try
         {
-            return NotFound(
-                "Appointment not found"
-            );
+            var updated =
+                await _appointmentService
+                    .UpdateStatusAsync(
+                        id,
+                        status,
+                        hospitalId
+                    );
+
+            if (!updated)
+            {
+                return NotFound(new
+                {
+                    message = "Appointment not found"
+                });
+            }
+
+            return Ok(new
+            {
+                message =
+                    "Appointment status updated"
+            });
         }
-
-        return Ok(new
+        catch (InvalidOperationException ex)
         {
-            message =
-                "Appointment status updated"
-        });
+            return BadRequest(new
+            {
+                message = ex.Message
+            });
+        }
     }
     // =====================================================
     // UPLOAD APPOINTMENT DOCUMENT

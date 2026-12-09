@@ -178,6 +178,9 @@ const fetchPatientMedicalHistory = async (patientId, headers) => {
     headers,
     cache: "no-store",
   });
+  if (response.status === 404) {
+    return null;
+  }
   if (!response.ok) {
     throw new Error(`Unable to load patient medical history (HTTP ${response.status}).`);
   }
@@ -223,10 +226,10 @@ const updateAppointmentStatusAPI = async (appointmentId, newStatus, headers = {}
 };
 
 const getStepFromStatus = (status) => {
-  const cleanStatus = String(status || "").trim().toLowerCase();
+  const cleanStatus = String(status || "").trim().toLowerCase().replace(/\s+/g, "");
 
   if (cleanStatus === "completed") return 3;
-  if (cleanStatus === "prescription added") return 2;
+  if (cleanStatus === "prescriptionadded") return 2;
   return 1;
 };
 
@@ -688,12 +691,13 @@ function Consultation() {
         const fallback = response.status === 401 ? "Your doctor session expired. Sign in again."
           : response.status === 403 ? "Your doctor account is not permitted to save this consultation."
           : response.status === 404 ? "The consultation endpoint or selected appointment was not found for this doctor."
+          : response.status === 502 ? "Unable to reach the backend server (HTTP 502). Ensure the backend service is running and try again."
           : response.status >= 500 ? "The backend failed while saving the consultation. Check the backend logs for this request."
           : "The backend rejected the consultation. Check the appointment and required fields.";
         throw new Error(`Consultation save failed (HTTP ${response.status}): ${data.message || data.Message || validationMessage || data.detail || data.title || plainMessage || fallback}`);
       }
 
-      const updatedStatus = "Prescription Added";
+      const updatedStatus = "PrescriptionAdded";
       await updateAppointmentStatusAPI(appointment.appointmentId, updatedStatus, headers);
 
       setAppointment((prev) => ({
@@ -745,8 +749,8 @@ function Consultation() {
       state: {
         appointmentId: appointment.appointmentId,
         patientId: appointment.patientId,
-        appointment: { ...appointment, status: "Prescription Added" },
-        patient: { ...appointment, status: "Prescription Added" },
+        appointment: { ...appointment, status: "PrescriptionAdded" },
+        patient: { ...appointment, status: "PrescriptionAdded" },
         consultation: {
           ...result,
           diagnosis: result.diagnosis || form.diagnosis,
