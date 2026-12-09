@@ -258,6 +258,23 @@ export const verifyAdminRegistrationOtp = (body) => paymentApi('POST auth/admin/
 export const resendAdminRegistrationOtp = (body) => paymentApi('POST auth/admin/resend-otp', { body });
 export const createHospitalPaymentOrder = (body) => paymentApi('POST hospital-payments/orders', { body });
 export const fetchHospitalPaymentOrder = (localOrderId) => paymentApi('GET hospital-payments/orders/{localOrderId}', { params: { localOrderId } });
+export const fetchHospitalBillingOrders = (billingId) => paymentApi('GET hospital-payments/bills/{billingId}/orders', { params: { billingId } });
+export const cancelHospitalPaymentOrder = (localOrderId) => paymentApi('POST hospital-payments/orders/{localOrderId}/cancel', { params: { localOrderId } });
+export const desktopQrClientContext = (nav = typeof navigator !== 'undefined' ? navigator : {}) => {
+  const ua = String(nav?.userAgent || '');
+  const platform = String(nav?.platform || nav?.userAgentData?.platform || ua);
+  let desktopBrowser = 'others';
+  if (/edg\//i.test(ua)) desktopBrowser = 'edge';
+  else if (/chrome|crios|chromium/i.test(ua) && !/opr\//i.test(ua)) desktopBrowser = 'chrome';
+  else if (/firefox|fxios/i.test(ua)) desktopBrowser = 'firefox';
+  else if (/safari/i.test(ua)) desktopBrowser = 'safari';
+
+  let desktopOs = 'others';
+  if (/win/i.test(platform)) desktopOs = 'windows';
+  else if (/mac/i.test(platform)) desktopOs = 'macos';
+  else if (/linux/i.test(platform) && !/android/i.test(ua)) desktopOs = 'linux';
+  return { desktopBrowser, desktopOs };
+};
 export const verifyHospitalPayment = (body) => paymentApi('POST hospital-payments/verify', { body });
 export const reconcileHospitalRefund = (refundId) => paymentApi('POST hospital-payments/refunds/{refundId}/reconcile', { params: { refundId } });
 export const createCmsPaymentOrder = (purchaseId) => paymentApi('POST cms/subscription-payments/create-order/{purchaseId}', { params: { purchaseId } });

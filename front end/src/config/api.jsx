@@ -685,6 +685,18 @@ export const PAYMENT_API_CONTRACTS = {
     "auth": "hospital",
     "query": []
   },
+  "GET hospital-payments/bills/{billingId}/orders": {
+    "method": "GET",
+    "path": "hospital-payments/bills/{billingId}/orders",
+    "auth": "hospital",
+    "query": []
+  },
+  "POST hospital-payments/orders/{localOrderId}/cancel": {
+    "method": "POST",
+    "path": "hospital-payments/orders/{localOrderId}/cancel",
+    "auth": "hospital",
+    "query": []
+  },
   "POST hospital-payments/verify": {
     "method": "POST",
     "path": "hospital-payments/verify",
