@@ -348,6 +348,47 @@ public sealed class HospitalPaymentsController : ControllerBase
             HospitalId, bill, dto.Amount, dto.IdempotencyKey);
     }
 
+    [HttpGet("bills/{billingId:int}/orders")]
+    public async Task<IActionResult> GetBillingOrders(int billingId, CancellationToken ct)
+    {
+        Response.Headers["Cache-Control"] = "no-store";
+        if (HospitalId <= 0)
+            return Forbid();
+        if (billingId <= 0)
+            return BadRequest(new { message = "Valid billingId is required." });
+
+        var bill = await _db.Billings.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == billingId && x.HospitalId == HospitalId, ct);
+        if (bill == null)
+            return NotFound(new { message = "Invoice not found for this hospital." });
+        if (!CanAccessBill(bill))
+            return Forbid();
+
+        return await _orderService.GetBillingOrdersAsync(HospitalId, bill, ct);
+    }
+
+    [HttpPost("orders/{localOrderId}/cancel")]
+    public async Task<IActionResult> CancelOrder(string localOrderId, CancellationToken ct)
+    {
+        Response.Headers["Cache-Control"] = "no-store";
+        if (HospitalId <= 0)
+            return Forbid();
+        if (string.IsNullOrWhiteSpace(localOrderId) || !Guid.TryParseExact(localOrderId, "N", out _))
+            return BadRequest(new { message = "Invalid local payment order ID." });
+
+        var order = await _db.HospitalPaymentOrders.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.LocalOrderId == localOrderId && x.HospitalId == HospitalId, ct);
+        if (order == null)
+            return NotFound(new { message = "Payment order not found." });
+
+        var bill = await _db.Billings.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == order.BillingId && x.HospitalId == HospitalId, ct);
+        if (bill == null || !CanAccessBill(bill) || bill.BranchId != order.BranchId || bill.PatientId != order.PatientId)
+            return Forbid();
+
+        return await _orderService.CancelUnpaidOrderAsync(HospitalId, bill, order, ct);
+    }
+
     [HttpGet("orders/{localOrderId}")]
     public async Task<IActionResult> GetOrderStatus(string localOrderId)
     {

@@ -12,7 +12,20 @@ import {
 import { PaidStamp, PaymentStatusBadge } from "./PaymentStatus";
 import { formatIndianCurrency } from "../utils/format";
 import "./OpBillingUi.css";
-import { createHospitalPaymentOrder, verifyHospitalPayment, fetchHospitalPaymentOrder, createHospitalQr, fetchHospitalQrOrder, reconcileHospitalQrOrder, fetchInvoiceForCheckout, loadInvoicePaymentSettings } from '../utils/paymentApi';
+import {
+  createHospitalPaymentOrder,
+  verifyHospitalPayment,
+  fetchHospitalPaymentOrder,
+  fetchHospitalBillingOrders,
+  cancelHospitalPaymentOrder,
+  createHospitalQr,
+  fetchHospitalQrOrder,
+  reconcileHospitalQrOrder,
+  fetchInvoiceForCheckout,
+  loadInvoicePaymentSettings,
+  readInvoicePaymentTemplate,
+  desktopQrClientContext,
+} from '../utils/paymentApi';
 import { unwrapPaymentData, paymentAmount } from '../utils/paymentApi';
 import { runVerifiedCheckout } from '../utils/paymentApi';
 import { assetUrl } from '../config/api';
@@ -323,14 +336,38 @@ const checkoutAmounts = bill => {
   const balance = Math.max(0, checkoutNumber(bill, ['balanceDue','BalanceDue','outstandingAmount','OutstandingAmount','balanceAmount','BalanceAmount','dueAmount','DueAmount','remainingAmount','balance'], total - paid));
   return { total, paid: Math.max(0, Math.round((total - balance) * 100) / 100), balance: Math.round(balance * 100) / 100 };
 };
+const readOrderResponse = value => {
+  let result = value;
+  for (let depth = 0; depth < 5; depth++) {
+    if (!result || typeof result !== 'object') break;
+    if (result.localOrderId || result.order?.localOrderId || result.checkout?.localOrderId || result.paymentSessionId) {
+      return result;
+    }
+    const next = result.data ?? result.result;
+    if (next == null || typeof next !== 'object') break;
+    result = next;
+  }
+  return result;
+};
 const qrImageSource = response => {
-  const value = unwrapPaymentData(response);
-  const qr = value?.qr ?? value?.qrCode ?? value;
-  const image = value?.qrImageUrl ?? value?.qrCodeImageUrl ?? value?.qrCodeUrl ?? value?.qrDataUrl ?? value?.qrUrl ?? value?.imageUrl ?? value?.qrImage ?? value?.qrCodeImage ?? value?.qrCodeBase64 ?? value?.qrImageBase64 ?? qr?.imageUrl ?? qr?.qrImageUrl ?? (typeof qr === 'string' ? qr : '');
+  const value = readOrderResponse(response);
+  const candidates = [value, value?.data, value?.data?.payload, value?.payload, value?.qr, value?.qrCode];
+  let image = '';
+  for (const source of candidates) {
+    if (typeof source === 'string' && source) { image = source; break; }
+    if (!source || typeof source !== 'object') continue;
+    const found =
+      source.qrcode ?? source.qrCode ?? source.qrImageUrl ?? source.qrCodeImageUrl ??
+      source.qrCodeUrl ?? source.qrDataUrl ?? source.qrUrl ?? source.imageUrl ??
+      source.url ?? source.qrImage ?? source.qrCodeImage ?? source.qrCodeBase64 ??
+      source.qrImageBase64;
+    if (typeof found === 'string' && found) { image = found; break; }
+  }
   if (typeof image !== 'string' || !image) return '';
   if (/^data:image\/(png|jpeg|webp);base64,/i.test(image)) return image;
   if (/^https?:\/\//i.test(image) || image.startsWith('/') || /^(uploads|images)\/[^:]+\.(png|jpe?g|webp)(\?.*)?$/i.test(image)) return assetUrl(image);
-  if (/^[A-Za-z0-9+/=\r\n]+$/.test(image) && image.length > 100) return 'data:image/png;base64,' + image;
+  const compact = image.replace(/\s+/g, '');
+  if (/^[A-Za-z0-9+/=]+$/.test(compact) && (compact.startsWith('iVBOR') || compact.length > 100)) return 'data:image/png;base64,' + compact;
   return '';
 };
 
@@ -339,25 +376,61 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
   const [bill, setBill] = useState(invoice || {}), [ready, setReady] = useState(false);
   const [amount, setAmount] = useState(''), [method, setMethod] = useState('upi');
   const [instructions, setInstructions] = useState(null), [instructionError, setInstructionError] = useState('');
-  const [order, setOrder] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
+  const [order, setOrder] = useState(null), [billingOrders, setBillingOrders] = useState(null);
+  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const lock = useRef(false), attempts = useRef({}), callback = useRef(onUpdated), lastPaid = useRef(0);
   const previousFocus = useRef(typeof document !== 'undefined' ? document.activeElement : null);
   callback.current = onUpdated;
   const { total, paid, balance } = checkoutAmounts(bill);
+  const loadOrders = async () => {
+    if (!id) return null;
+    try {
+      const data = unwrapPaymentData(await fetchHospitalBillingOrders(id));
+      setBillingOrders(data);
+      return data;
+    } catch {
+      return null;
+    }
+  };
   useEffect(() => {
-    let active = true; setReady(false); setError('');
+    let active = true; setReady(false); setError(''); setBillingOrders(null);
     if (!id) { setError('Save this invoice before accepting payment.'); return; }
-    fetchInvoiceForCheckout(id).then(response => { if (!active) return; const fresh = checkoutInvoice(response); setBill(fresh); const figures = checkoutAmounts(fresh); setAmount(figures.balance.toFixed(2)); lastPaid.current = figures.paid; setReady(true); }).catch(failure => { if (active) setError(failure.message); });
-    loadInvoicePaymentSettings().then(settings => { if (active) setInstructions(settings.active); }).catch(() => { if (active) setInstructionError('Saved payment instructions could not be loaded. Gateway payments remain available.'); });
+    Promise.allSettled([fetchInvoiceForCheckout(id), fetchHospitalBillingOrders(id)]).then(([billResult, ordersResult]) => {
+      if (!active) return;
+      if (billResult.status === 'rejected') { setError(billResult.reason?.message || 'Unable to load invoice.'); return; }
+      const fresh = checkoutInvoice(billResult.value);
+      setBill(fresh);
+      const fallbackInstructions = readInvoicePaymentTemplate(fresh?.clinic?.invoiceTemplate)?.paymentInstructions ?? null;
+      setInstructions(current => current ?? fallbackInstructions);
+      const figures = checkoutAmounts(fresh);
+      const ordersData = ordersResult.status === 'fulfilled' ? unwrapPaymentData(ordersResult.value) : null;
+      if (ordersData) setBillingOrders(ordersData);
+      const initialAmount = ordersData?.availableAmount > 0 && ordersData.availableAmount < figures.balance
+        ? Number(ordersData.availableAmount) : figures.balance;
+      setAmount(initialAmount.toFixed(2));
+      lastPaid.current = figures.paid;
+      setReady(true);
+    });
+    loadInvoicePaymentSettings()
+      .then(settings => { if (active) setInstructions(settings.active); })
+      .catch(failure => {
+        if (!active) return;
+        if (failure?.status === 401 || failure?.status === 403 || failure?.status === 404) return;
+        setInstructionError('Saved payment instructions could not be loaded. Gateway payments remain available.');
+      });
     const original = previousFocus.current;
     const previousOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden';
     return () => { active = false; document.body.style.overflow = previousOverflow; original?.focus?.(); };
   }, [id]);
   const refreshInvoice = async () => {
-    const fresh = checkoutInvoice(await fetchInvoiceForCheckout(id));
+    const [freshResponse, ordersData] = await Promise.all([fetchInvoiceForCheckout(id), loadOrders()]);
+    const fresh = checkoutInvoice(freshResponse);
     const figures = checkoutAmounts(fresh); setBill(fresh); setReady(true);
     if (figures.paid > lastPaid.current || figures.balance === 0) {
-      lastPaid.current = figures.paid; setOrder(null); setAmount(figures.balance.toFixed(2)); attempts.current = {};
+      lastPaid.current = figures.paid; setOrder(null); attempts.current = {};
+      const nextAmount = ordersData?.availableAmount > 0 && ordersData.availableAmount < figures.balance
+        ? Number(ordersData.availableAmount) : figures.balance;
+      setAmount(nextAmount.toFixed(2));
       setNotice(figures.balance === 0 ? 'Payment verified and invoice fully paid.' : 'Partial payment verified. You can pay the remaining balance.');
       if (callback.current) await callback.current(fresh);
     }
@@ -372,7 +445,7 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
       try {
         const state = unwrapPaymentData(await (order.kind === 'qr' ? fetchHospitalQrOrder : fetchHospitalPaymentOrder)(order.localOrderId));
         const status = String(state?.paymentStatus ?? state?.status ?? state?.orderStatus ?? '').toLowerCase();
-        if (!stopped && ['expired','failed','cancelled','canceled'].includes(status)) { setOrder(null); attempts.current = {}; setNotice('The payment request is ' + status + '. You can generate a new request after checking the invoice balance.'); clearInterval(timer); return; }
+        if (!stopped && ['expired','failed','cancelled','canceled'].includes(status)) { setOrder(null); attempts.current = {}; await loadOrders(); setNotice('The payment request is ' + status + '. You can generate a new request after checking the invoice balance.'); clearInterval(timer); return; }
         if (!stopped && ['paid','success','completed','partiallypaid','captured'].includes(status)) await refreshInvoice();
       } catch { /* Keep manual reconciliation available when polling cannot reach the gateway. */ }
       finally { running = false; }
@@ -381,7 +454,7 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
   }, [order?.localOrderId, order?.kind, ready]);
   const execute = async action => {
     if (lock.current) return; lock.current = true; setBusy(true); setError(''); setNotice('');
-    try { await action(); } catch (failure) { setError(failure.message || 'Payment could not be completed.'); }
+    try { await action(); } catch (failure) { setError(failure.message || 'Payment could not be completed.'); if (failure?.status === 409) await loadOrders(); }
     finally { lock.current = false; setBusy(false); }
   };
   const create = () => execute(async () => {
@@ -394,22 +467,75 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
     let attempt = attempts.current[fingerprint];
     if (!attempt) { attempt = { key: crypto.randomUUID() }; attempts.current[fingerprint] = attempt; }
     if (order?.kind === 'checkout' && order.response) attempt.response = order.response;
-    if (!attempt.response) attempt.response = await (kind === 'qr' ? createHospitalQr : createHospitalPaymentOrder)({ billingId: Number(id), amount: selectedAmount, idempotencyKey: attempt.key, ...(kind === 'qr' ? { desktopBrowser: navigator.userAgent, desktopOs: navigator.platform } : {}) });
-    const response = unwrapPaymentData(attempt.response);
+    if (!attempt.response) attempt.response = await (kind === 'qr' ? createHospitalQr : createHospitalPaymentOrder)({ billingId: Number(id), amount: selectedAmount, idempotencyKey: attempt.key, ...(kind === 'qr' ? desktopQrClientContext() : {}) });
+    const response = readOrderResponse(attempt.response);
     const localOrderId = response?.localOrderId ?? response?.order?.localOrderId ?? response?.checkout?.localOrderId;
     if (!localOrderId) throw new Error('The backend did not return a local order ID. Check invoice status before trying again.');
     setOrder({ kind, localOrderId, response: attempt.response, amount: selectedAmount });
+    await loadOrders();
     if (kind === 'checkout') {
       await runVerifiedCheckout({ response: attempt.response, verify: () => verifyHospitalPayment({ localOrderId }) });
       const verified = checkoutAmounts(await refreshInvoice());
       if (verified.paid <= lastPaid.current && verified.balance > 0) setNotice('Checkout returned. Refresh status if payment allocation is still pending.');
     } else if (!qrImageSource(attempt.response)) setError('The QR order was created, but the backend did not return a displayable QR image. Refresh payment status before retrying.');
   });
+  const verifyOrderAttempt = async (localOrderId, isQrOrder, pendingMessage) => {
+    try {
+      await (isQrOrder ? reconcileHospitalQrOrder(localOrderId) : verifyHospitalPayment({ localOrderId }));
+    } catch (failure) {
+      if (failure?.status === 409 && failure?.payload?.status === 'AwaitingPayment') {
+        await refreshInvoice();
+        setNotice(pendingMessage);
+        return false;
+      }
+      throw failure;
+    }
+    const fresh = await refreshInvoice();
+    if (checkoutAmounts(fresh).balance > 0) setNotice('Latest invoice status loaded. Only verified payments are included.');
+    return true;
+  };
   const check = () => execute(async () => {
-    if (order?.localOrderId) await (order.kind === 'qr' ? reconcileHospitalQrOrder(order.localOrderId) : verifyHospitalPayment({ localOrderId: order.localOrderId }));
+    const target = order?.localOrderId
+      ? { localOrderId: order.localOrderId, isQrOrder: order.kind === 'qr' }
+      : activePendingOrders.length === 1 && activePendingOrders[0].canVerify
+        ? activePendingOrders[0]
+        : null;
+    if (target) {
+      await verifyOrderAttempt(
+        target.localOrderId,
+        target.isQrOrder,
+        'No completed payment found at Cashfree yet. Only verified payments are included.'
+      );
+      return;
+    }
     const fresh = await refreshInvoice();
     if (checkoutAmounts(fresh).balance > 0) setNotice('Latest invoice status loaded. Only verified payments are included.');
   });
+  const verifyExistingOrder = item => execute(() => verifyOrderAttempt(
+    item.localOrderId,
+    item.isQrOrder,
+    'No completed payment found at Cashfree yet. You can resume checkout or cancel the unpaid request.'
+  ));
+  const resumeExistingOrder = item => execute(async () => {
+    if (!canPay || !item.canResumeCheckout || !item.paymentSessionId) throw new Error('This payment request cannot be resumed.');
+    setMethod(current => current === 'upi' ? 'card' : current);
+    setOrder({ kind: 'checkout', localOrderId: item.localOrderId, response: item, amount: item.amount });
+    await runVerifiedCheckout({ response: item, verify: () => verifyHospitalPayment({ localOrderId: item.localOrderId }) });
+    const verified = checkoutAmounts(await refreshInvoice());
+    if (verified.paid <= lastPaid.current && verified.balance > 0) setNotice('Checkout returned. Refresh status or cancel the unpaid request to switch payment methods.');
+  });
+  const cancelExistingOrder = item => execute(async () => {
+    if (!canPay) throw new Error('You cannot cancel payment requests for this invoice.');
+    await cancelHospitalPaymentOrder(item.localOrderId);
+    attempts.current = {};
+    if (order?.localOrderId === item.localOrderId) setOrder(null);
+    const fresh = await refreshInvoice();
+    const figures = checkoutAmounts(fresh);
+    setAmount(figures.balance.toFixed(2));
+    setNotice('Unpaid payment request cancelled. You can now generate a UPI QR or choose another payment method.');
+  });
+  const activePendingOrders = (billingOrders?.orders || []).filter(item => item.localOrderId !== order?.localOrderId);
+  const reservedAmount = Number(billingOrders?.reservedAmount ?? 0);
   const image = order?.kind === 'qr' ? qrImageSource(order.response) : '';
   return <div className="invoice-checkout-overlay" role="dialog" aria-modal="true" aria-label="Invoice payment" onKeyDown={event => {
     if (event.key === 'Escape' && !busy) onClose?.();
@@ -424,15 +550,30 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
       <header className="invoice-checkout-header"><button type="button" className="invoice-checkout-close" aria-label="Close invoice payment" autoFocus onClick={onClose} disabled={busy}><X size={22} /></button><span className="invoice-checkout-eyebrow">INVOICE OUTSTANDING</span><span className={'invoice-checkout-badge ' + (balance === 0 && ready ? 'is-paid' : '')}>{balance === 0 && ready ? 'Paid' : paid > 0 ? 'Partially paid' : 'Sent'}</span><h2>{bill.invoiceNumber || bill.invoiceNo || bill.billNumber || invoice?.invoiceNo || invoice?.billNumber || 'Invoice #' + id}</h2><p>Customer: <strong>{bill.patientName || bill.customerName || invoice?.patientName || 'Patient'}</strong></p><div className="invoice-checkout-totals"><div><span>Total Amount</span><strong>{formatCurrency(total)}</strong></div><div><span>Total Paid</span><strong className="invoice-checkout-paid">{formatCurrency(paid)}</strong></div><div><span>Balance Due</span><strong>{formatCurrency(balance)}</strong></div></div></header>
       <div className="invoice-checkout-body">
         {!ready && !error && <p role="status">Loading current invoice balance...</p>}
+        {balance > 0 && activePendingOrders.length > 0 && <div className="invoice-checkout-pending" role="region" aria-label="Pending payment requests">
+          <strong>Existing payment request reserving {formatCurrency(reservedAmount)}</strong>
+          <p>An unpaid Cashfree request is holding part or all of this invoice balance. Verify it if already paid, resume checkout, or cancel it to release the balance for a new UPI QR or payment.</p>
+          {activePendingOrders.map(item => <div key={item.localOrderId} className="invoice-checkout-pending-item">
+            <div>
+              <strong>{item.isQrOrder ? 'UPI QR Request' : 'Cashfree Checkout'} · {formatCurrency(item.amount)}</strong>
+              <span>Status: {item.status}{item.isExpired ? ' (Expired locally)' : ''} · Order {item.gatewayOrderId || item.localOrderId}</span>
+            </div>
+            <div className="invoice-checkout-pending-actions">
+              {item.canVerify && <button type="button" disabled={busy} onClick={() => verifyExistingOrder(item)}>Check payment status</button>}
+              {item.canResumeCheckout && !order && <button type="button" disabled={busy || !canPay} onClick={() => resumeExistingOrder(item)}>Resume Cashfree checkout</button>}
+              {item.canCancel && <button type="button" className="is-danger" disabled={busy || !canPay} onClick={() => cancelExistingOrder(item)}>Cancel unpaid request</button>}
+            </div>
+          </div>)}
+        </div>}
         <label className="invoice-checkout-amount"><strong>Enter Amount to Pay (INR)</strong><span>You can pay the full amount or any partial amount up to {formatCurrency(balance)}.</span><input aria-label="Amount to pay" type="number" min="0.01" max={balance} step="0.01" value={amount} disabled={!ready || busy || !!order || balance === 0} onChange={event => setAmount(event.target.value)} /></label>
         <div className="invoice-checkout-presets"><button type="button" disabled={busy || !!order || !balance} onClick={() => setAmount(balance.toFixed(2))}>Pay Full ({formatCurrency(balance)})</button><button type="button" disabled={busy || !!order || !balance} onClick={() => setAmount((Math.round(balance * 50) / 100).toFixed(2))}>Pay 50% ({formatCurrency(Math.round(balance * 50) / 100)})</button></div>
         <div className="invoice-checkout-methods" role="tablist" aria-label="Invoice payment method">{[['upi',QrCode,'Scan UPI QR'],['card',CreditCard,'Credit / Debit Card'],['bank',Landmark,'Internet Banking']].map(([key,Icon,title]) => <button type="button" role="tab" key={key} aria-selected={method === key} disabled={busy || (!!order && (order.kind === 'qr') !== (key === 'upi')) || (key === 'bank' && instructions?.netBankingEnabled === false)} onClick={() => setMethod(key)}><Icon size={28} /><span>{title}</span></button>)}</div>
         <section className="invoice-checkout-method-panel" role="tabpanel">
-          {order && unwrapPaymentData(order.response)?.mode && <p className="invoice-checkout-note">Payment environment: {unwrapPaymentData(order.response).mode}</p>}
+          {order && readOrderResponse(order.response)?.mode && <p className="invoice-checkout-note">Payment environment: {readOrderResponse(order.response).mode}</p>}
           {method === 'upi' ? <><h3>Scan QR Code with any UPI App</h3><p>Open Google Pay, PhonePe, Paytm, or CRED on your phone and scan the QR below to pay <strong>{formatCurrency(Number(amount) || 0)}</strong>.</p><div className="invoice-checkout-qr">{image ? <img src={image} alt={'Cashfree UPI QR for ' + formatCurrency(order.amount)} /> : <div><QrCode size={64} /><p>Generate a secure QR for this invoice amount.</p></div>}</div><h4>Scan with Google Pay, PhonePe, Paytm, or BHIM</h4>{instructions?.upiId && <p className="invoice-checkout-note">Merchant UPI reference: {instructions.upiId}</p>}</> : <><h3>{method === 'card' ? 'Pay securely by card' : 'Pay using internet banking'}</h3><p>{method === 'card' ? instructions?.cardInstructions || 'Continue to Cashfree and select Credit / Debit Card to complete payment.' : instructions?.netBankingInstructions || 'Continue to Cashfree, select your bank and authorise the payment.'}</p>{method === 'bank' && instructions?.netBankingBanks && <p>Bank information: {instructions.netBankingBanks}</p>}{method === 'bank' && instructions?.bankName && <div className="invoice-checkout-bank"><strong>Receiving account reference</strong><dl><dt>Account holder</dt><dd>{instructions.accountHolderName}</dd><dt>Bank</dt><dd>{instructions.bankName}</dd><dt>Account number</dt><dd>{instructions.accountNumber}</dd><dt>IFSC</dt><dd>{instructions.ifscCode}</dd>{instructions.branch && <><dt>Branch</dt><dd>{instructions.branch}</dd></>}</dl><p>Cashfree payments are verified automatically. A separate bank transfer requires billing staff to confirm receipt.</p></div>}<div className="invoice-checkout-gateway"><CreditCard size={40} /><strong>Secure checkout by Cashfree</strong><span>Your payment environment is selected by the hospital merchant configuration.</span></div></>}
           {balance > 0 && <button className="invoice-checkout-pay" type="button" disabled={!canPay || !ready || busy || (method === 'upi' && !!order)} onClick={create}>{busy ? 'Processing...' : method === 'upi' ? order ? 'QR ready - awaiting payment' : 'Generate UPI QR' : 'Continue to Cashfree'}</button>}
         </section>
-        <div className="invoice-checkout-status-actions"><button type="button" onClick={check} disabled={busy || !id}><RefreshCw size={16} />Refresh payment status</button>{order && <span>Amount locked to this payment request until allocation is confirmed.</span>}</div>
+        <div className="invoice-checkout-status-actions"><button type="button" onClick={check} disabled={busy || !id}><RefreshCw size={16} />Refresh payment status</button>{order?.localOrderId && <button type="button" onClick={() => cancelExistingOrder({ localOrderId: order.localOrderId })} disabled={busy || !canPay}>Cancel unpaid request</button>}{order && <span>Amount locked to this payment request until allocation is confirmed.</span>}</div>
         {instructionError && <p className="invoice-checkout-note">{instructionError}</p>}{error && <p role="alert" className="invoice-checkout-error">{error}</p>}{notice && <p role="status" className="invoice-checkout-notice">{notice}</p>}
         {instructions?.terms && <details className="invoice-checkout-terms"><summary>Payment terms</summary><p>{instructions.terms}</p></details>}{instructions?.footerText && <footer className="invoice-checkout-footer">{instructions.footerText}</footer>}
       </div>
