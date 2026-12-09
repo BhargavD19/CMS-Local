@@ -174,6 +174,55 @@ public sealed class HospitalCashfreeGatewayService
         return result;
     }
 
+    /// <summary>
+    /// Terminates an unpaid Cashfree order and confirms no live or successful
+    /// payment exists before local invoice reservations are released.
+    /// </summary>
+    public async Task<JsonElement> TerminateOrderAsync(int hospitalId, string mode,
+        string orderId, int credentialId, Guid idempotencyKey,
+        CancellationToken ct = default)
+    {
+        MutationKey(idempotencyKey);
+        _ = Id(orderId);
+        var c = await ResolveAsync(hospitalId, mode, credentialId, false, ct);
+
+        async Task EnsureNoLiveOrSuccessfulPaymentsAsync()
+        {
+            var payments = await FetchOrderPaymentsAsync(hospitalId, mode, orderId, credentialId, ct);
+            if (payments.EnumerateArray().Any(p => Text(p, "payment_status") is not
+                    ("FAILED" or "USER_DROPPED" or "CANCELLED" or "VOID")))
+                throw new InvalidOperationException("Order has an active or successful payment attempt; reconcile before cancelling.");
+        }
+
+        var before = await FetchOrderAsync(hospitalId, mode, orderId, credentialId, ct);
+        await EnsureNoLiveOrSuccessfulPaymentsAsync();
+
+        var status = Text(before, "order_status");
+        if (status is "TERMINATED" or "EXPIRED")
+            return before;
+        if (status != "ACTIVE")
+            throw new InvalidOperationException("Order is not eligible for cancellation; reconcile first.");
+
+        var response = await SendAsync(c, HttpMethod.Patch, $"orders/{Id(orderId)}",
+            new { order_status = "TERMINATED" }, idempotencyKey, ct);
+        if (Text(response, "order_id") != orderId)
+            throw new InvalidOperationException("Order termination response identity mismatch.");
+
+        var confirmed = await FetchOrderAsync(hospitalId, mode, orderId, credentialId, ct);
+        var confirmedStatus = Text(confirmed, "order_status");
+        for (var attempt = 0; confirmedStatus == "TERMINATION_REQUESTED" && attempt < 2; attempt++)
+        {
+            await Task.Delay(300, ct);
+            confirmed = await FetchOrderAsync(hospitalId, mode, orderId, credentialId, ct);
+            confirmedStatus = Text(confirmed, "order_status");
+        }
+
+        await EnsureNoLiveOrSuccessfulPaymentsAsync();
+        if (confirmedStatus is not ("TERMINATED" or "EXPIRED"))
+            throw new InvalidOperationException("Order termination outcome requires reconciliation.");
+        return confirmed;
+    }
+
     public async Task<bool> VerifyCapturedOrderPaymentAsync(int hospitalId, string mode,
         string gatewayOrderId, string gatewayPaymentId, decimal expectedAmount,
         int credentialId, CancellationToken ct = default)

@@ -306,93 +306,11 @@ public sealed class HospitalPaymentOrderService
                 !PaymentModePolicy.IsModeAllowed(merchant.Mode, credential.Mode) || !credential.CanUseForNewPayments("Hospital", hospitalId, merchant.Mode))
                 return new ConflictObjectResult(new { message = "Verified Cashfree credentials are required." });
 
-            var paid = await _db.BillingPaymentTransactions
-                .AsNoTracking()
-                .Where(x =>
-                    x.HospitalId == hospitalId &&
-                    x.BillingId == bill.Id &&
-                    x.Status == "Paid")
-                .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+            var (balance, balanceError) = await CalculateInvoiceBalanceAsync(hospitalId, bill, ct);
+            if (balanceError != null)
+                return balanceError;
 
-            var refunded = await _db.HospitalPaymentRefunds
-                .AsNoTracking()
-                .Where(x =>
-                    x.HospitalId == hospitalId &&
-                    x.BillingId == bill.Id &&
-                    (x.Status == "processed" || x.Status == "SUCCESS"))
-                .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
-
-            var lostDisputes = await _db.HospitalPaymentDisputes.AsNoTracking()
-                .Where(x => x.HospitalId == hospitalId &&
-                    x.Transaction.BillingId == bill.Id && x.Status == "Lost")
-                .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
-            if (paid < 0m || refunded < 0m || lostDisputes < 0m ||
-                refunded + lostDisputes > paid)
-                return new ConflictObjectResult(new { message = "Invoice ledger requires reconciliation." });
-
-            var alreadyPaid = paid - refunded - lostDisputes;
-
-            var reserved = await _db.HospitalPaymentOrders
-                .AsNoTracking()
-                .Where(x =>
-                    x.HospitalId == hospitalId &&
-                    x.BillingId == bill.Id &&
-                    x.Status != "Captured" && x.Status != "Cancelled")
-                .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
-
-            // Legacy standalone QR records can still represent outstanding funds.
-            // New order-backed QR attempts never insert a second reservation here.
-            var legacyQrReserved = await _db.HospitalPaymentQrs.AsNoTracking()
-                .Where(x => x.HospitalId == hospitalId && x.BillingId == bill.Id &&
-                    (x.Status == "Active" || x.Status == "Creating" || x.Status == "ReviewRequired"))
-                .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
-            reserved += legacyQrReserved;
-
-            // Hosted payment links reserve invoice funds independently of orders.
-            // Use the same invoice lock as HospitalPaymentLinkService.
-            // Never release a reservation merely because the local expiry passed.
-            var linkRows = _db.HospitalPaymentLinks.AsNoTracking()
-                .Where(x => x.HospitalId == hospitalId && x.BillingId == bill.Id &&
-                    x.Provider == "Cashfree" && x.Status != "Paid" &&
-                    !(x.Status == "Cancelled" && x.GatewayCancelledAtUtc != null));
-
-            if (await linkRows.AnyAsync(x => x.Amount == null || x.Amount <= 0m ||
-                    x.Currency != "INR", ct))
-                return new ConflictObjectResult(new { message = "Payment link reservation requires reconciliation." });
-
-            var paymentLinkReserved = await linkRows.SumAsync(x => x.Amount, ct) ?? 0m;
-
-            // A paid link is excluded only after its allocation has been recorded.
-            // Until link allocation is implemented, inconsistent terminal rows block payment.
-            if (await _db.HospitalPaymentLinks.AsNoTracking().AnyAsync(x =>
-                x.HospitalId == hospitalId && x.BillingId == bill.Id &&
-                x.Provider == "Cashfree" && x.Status == "Paid" &&
-                (x.Amount == null || x.Amount <= 0m || x.PaidAmount != x.Amount ||
-                 x.PaidAtUtc == null || x.HospitalPaymentOrderId == null ||
-                 x.HospitalPaymentTransactionId == null || x.GatewayPaymentId == null ||
-                 !_db.HospitalPaymentTransactions.Any(t =>
-                    t.Id == x.HospitalPaymentTransactionId && t.HospitalId == hospitalId &&
-                    t.BillingId == bill.Id && t.HospitalPaymentOrderId == x.HospitalPaymentOrderId &&
-                    t.GatewayPaymentId == x.GatewayPaymentId && t.Status == "Captured" &&
-                    t.Amount == x.Amount && _db.BillingPaymentTransactions.Any(l =>
-                        l.Id == t.BillingPaymentTransactionId && l.HospitalId == hospitalId &&
-                        l.BillingId == bill.Id && l.PaymentMethod == "Cashfree" &&
-                        l.ReferenceNumber == t.GatewayPaymentId && l.Status == "Paid" &&
-                        l.Amount == t.Amount))), ct))
-                return new ConflictObjectResult(new { message = "Paid payment link requires ledger reconciliation." });
-
-            if (reserved < 0m || legacyQrReserved < 0m || paymentLinkReserved < 0m)
-                return new ConflictObjectResult(new { message = "Invalid payment reservations require reconciliation." });
-
-            // Until link-to-order conversion is implemented atomically, count both
-            // unresolved reservations conservatively rather than risk overpayment.
-            reserved += paymentLinkReserved;
-
-
-            available = Math.Round(
-                bill.TotalAmount - alreadyPaid - reserved,
-                2,
-                MidpointRounding.AwayFromZero);
+            available = balance!.Available;
 
             if (available <= 0)
             {
@@ -400,11 +318,9 @@ public sealed class HospitalPaymentOrderService
                 {
                     message =
                         "Invoice has no unreserved outstanding balance.",
-                    outstandingAmount = Math.Max(
-                        0m,
-                        bill.TotalAmount - alreadyPaid),
-                    reservedAmount = reserved,
-                    reservedPaymentLinkAmount = paymentLinkReserved
+                    outstandingAmount = balance.Outstanding,
+                    reservedAmount = balance.TotalReserved,
+                    reservedPaymentLinkAmount = balance.LinkReserved
                 });
             }
 
@@ -723,5 +639,323 @@ public sealed class HospitalPaymentOrderService
                    StringComparison.OrdinalIgnoreCase) &&
                string.Equals(connection.Database, sandboxDatabase,
                    StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed record InvoiceBalanceSummary(
+        decimal AlreadyPaid,
+        decimal Outstanding,
+        decimal OrderReserved,
+        decimal LegacyQrReserved,
+        decimal LinkReserved,
+        decimal TotalReserved,
+        decimal Available);
+
+    private async Task<(InvoiceBalanceSummary? Balance, IActionResult? Error)> CalculateInvoiceBalanceAsync(
+        int hospitalId, Billing bill, CancellationToken ct)
+    {
+        var paid = await _db.BillingPaymentTransactions
+            .AsNoTracking()
+            .Where(x =>
+                x.HospitalId == hospitalId &&
+                x.BillingId == bill.Id &&
+                x.Status == "Paid")
+            .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+
+        var refunded = await _db.HospitalPaymentRefunds
+            .AsNoTracking()
+            .Where(x =>
+                x.HospitalId == hospitalId &&
+                x.BillingId == bill.Id &&
+                (x.Status == "processed" || x.Status == "SUCCESS"))
+            .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+
+        var lostDisputes = await _db.HospitalPaymentDisputes.AsNoTracking()
+            .Where(x => x.HospitalId == hospitalId &&
+                x.Transaction.BillingId == bill.Id && x.Status == "Lost")
+            .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+
+        if (paid < 0m || refunded < 0m || lostDisputes < 0m ||
+            refunded + lostDisputes > paid)
+            return (null, new ConflictObjectResult(new { message = "Invoice ledger requires reconciliation." }));
+
+        var alreadyPaid = paid - refunded - lostDisputes;
+
+        var orderReserved = await _db.HospitalPaymentOrders
+            .AsNoTracking()
+            .Where(x =>
+                x.HospitalId == hospitalId &&
+                x.BillingId == bill.Id &&
+                x.Status != "Captured" && x.Status != "Cancelled")
+            .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+
+        // Legacy standalone QR records can still represent outstanding funds.
+        // New order-backed QR attempts never insert a second reservation here.
+        var legacyQrReserved = await _db.HospitalPaymentQrs.AsNoTracking()
+            .Where(x => x.HospitalId == hospitalId && x.BillingId == bill.Id &&
+                (x.Status == "Active" || x.Status == "Creating" || x.Status == "ReviewRequired"))
+            .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+
+        // Hosted payment links reserve invoice funds independently of orders.
+        // Use the same invoice lock as HospitalPaymentLinkService.
+        // Never release a reservation merely because the local expiry passed.
+        var linkRows = _db.HospitalPaymentLinks.AsNoTracking()
+            .Where(x => x.HospitalId == hospitalId && x.BillingId == bill.Id &&
+                x.Provider == "Cashfree" && x.Status != "Paid" &&
+                !(x.Status == "Cancelled" && x.GatewayCancelledAtUtc != null));
+
+        if (await linkRows.AnyAsync(x => x.Amount == null || x.Amount <= 0m ||
+                x.Currency != "INR", ct))
+            return (null, new ConflictObjectResult(new { message = "Payment link reservation requires reconciliation." }));
+
+        var paymentLinkReserved = await linkRows.SumAsync(x => x.Amount, ct) ?? 0m;
+
+        // A paid link is excluded only after its allocation has been recorded.
+        // Until link allocation is implemented, inconsistent terminal rows block payment.
+        if (await _db.HospitalPaymentLinks.AsNoTracking().AnyAsync(x =>
+            x.HospitalId == hospitalId && x.BillingId == bill.Id &&
+            x.Provider == "Cashfree" && x.Status == "Paid" &&
+            (x.Amount == null || x.Amount <= 0m || x.PaidAmount != x.Amount ||
+             x.PaidAtUtc == null || x.HospitalPaymentOrderId == null ||
+             x.HospitalPaymentTransactionId == null || x.GatewayPaymentId == null ||
+             !_db.HospitalPaymentTransactions.Any(t =>
+                t.Id == x.HospitalPaymentTransactionId && t.HospitalId == hospitalId &&
+                t.BillingId == bill.Id && t.HospitalPaymentOrderId == x.HospitalPaymentOrderId &&
+                t.GatewayPaymentId == x.GatewayPaymentId && t.Status == "Captured" &&
+                t.Amount == x.Amount && _db.BillingPaymentTransactions.Any(l =>
+                    l.Id == t.BillingPaymentTransactionId && l.HospitalId == hospitalId &&
+                    l.BillingId == bill.Id && l.PaymentMethod == "Cashfree" &&
+                    l.ReferenceNumber == t.GatewayPaymentId && l.Status == "Paid" &&
+                    l.Amount == t.Amount))), ct))
+            return (null, new ConflictObjectResult(new { message = "Paid payment link requires ledger reconciliation." }));
+
+        if (orderReserved < 0m || legacyQrReserved < 0m || paymentLinkReserved < 0m)
+            return (null, new ConflictObjectResult(new { message = "Invalid payment reservations require reconciliation." }));
+
+        // Until link-to-order conversion is implemented atomically, count both
+        // unresolved reservations conservatively rather than risk overpayment.
+        var totalReserved = orderReserved + legacyQrReserved + paymentLinkReserved;
+        var outstanding = Math.Max(0m, bill.TotalAmount - alreadyPaid);
+        var available = Math.Round(
+            bill.TotalAmount - alreadyPaid - totalReserved,
+            2,
+            MidpointRounding.AwayFromZero);
+
+        return (new InvoiceBalanceSummary(
+            alreadyPaid,
+            outstanding,
+            orderReserved,
+            legacyQrReserved,
+            paymentLinkReserved,
+            totalReserved,
+            available), null);
+    }
+
+    /// <summary>
+    /// Lists active non-terminal orders and current reservation balances for a billing invoice.
+    /// </summary>
+    public async Task<IActionResult> GetBillingOrdersAsync(
+        int hospitalId, Billing bill, CancellationToken ct = default)
+    {
+        if (hospitalId <= 0 || bill == null || bill.HospitalId != hospitalId)
+            return new ForbidResult();
+
+        var (balance, balanceError) = await CalculateInvoiceBalanceAsync(hospitalId, bill, ct);
+        if (balanceError != null)
+            return balanceError;
+
+        var activeOrders = await _db.HospitalPaymentOrders
+            .AsNoTracking()
+            .Where(x =>
+                x.HospitalId == hospitalId &&
+                x.BillingId == bill.Id &&
+                x.Status != "Captured" && x.Status != "Cancelled")
+            .OrderByDescending(x => x.CreatedAt)
+            .ThenByDescending(x => x.Id)
+            .ToListAsync(ct);
+
+        var orderIds = activeOrders.Select(x => x.Id).ToList();
+        var linkedOrderIds = orderIds.Count == 0
+            ? new System.Collections.Generic.HashSet<long>()
+            : (await _db.HospitalPaymentLinks.AsNoTracking()
+                .Where(x => x.HospitalId == hospitalId &&
+                    x.HospitalPaymentOrderId.HasValue &&
+                    orderIds.Contains(x.HospitalPaymentOrderId.Value))
+                .Select(x => x.HospitalPaymentOrderId!.Value)
+                .ToListAsync(ct)).ToHashSet();
+
+        var now = DateTime.UtcNow;
+        var items = activeOrders.Select(x =>
+        {
+            var isExpired = x.ExpiresAt.HasValue && x.ExpiresAt.Value <= now;
+            var isQrOrder = (x.IdempotencyKey != null &&
+                x.IdempotencyKey.StartsWith("qr:", StringComparison.OrdinalIgnoreCase)) ||
+                x.Status is "QrInitiating" or "QrIssued";
+            var isLinked = linkedOrderIds.Contains(x.Id);
+            var envAllowed = IsFinancialEnvironmentAllowed(x.Mode);
+            var canResumeCheckout = !isLinked && !isQrOrder && x.Status == "Pending" &&
+                !string.IsNullOrWhiteSpace(x.PaymentSessionId) && !isExpired && envAllowed;
+            var canVerify = !isLinked && x.CashfreeCredentialId is > 0 &&
+                !string.IsNullOrWhiteSpace(x.GatewayOrderId) &&
+                x.Status is "Creating" or "Pending" or "QrInitiating" or "QrIssued" or "Expired" or "Failed";
+            var canCancel = !isLinked && x.CashfreeCredentialId is > 0 &&
+                !string.IsNullOrWhiteSpace(x.GatewayOrderId) && envAllowed &&
+                x.Status is "Pending" or "QrIssued" or "Expired" or "Failed";
+
+            return new
+            {
+                x.LocalOrderId,
+                gatewayOrderId = x.GatewayOrderId,
+                x.Amount,
+                x.Currency,
+                x.Mode,
+                x.Status,
+                x.CreatedAt,
+                x.ExpiresAt,
+                isExpired,
+                isQrOrder,
+                isSandbox = x.Mode == PaymentModePolicy.TestMode,
+                canResumeCheckout,
+                paymentSessionId = canResumeCheckout ? x.PaymentSessionId : null,
+                canVerify,
+                canCancel
+            };
+        }).ToList();
+
+        return new OkObjectResult(new
+        {
+            billingId = bill.Id,
+            totalAmount = bill.TotalAmount,
+            paidAmount = balance!.AlreadyPaid,
+            outstandingAmount = balance.Outstanding,
+            reservedOrderAmount = balance.OrderReserved,
+            reservedQrAmount = balance.LegacyQrReserved,
+            reservedPaymentLinkAmount = balance.LinkReserved,
+            reservedAmount = balance.TotalReserved,
+            availableAmount = Math.Max(0m, balance.Available),
+            orders = items
+        });
+    }
+
+    /// <summary>
+    /// Cancels an unpaid hospital payment order after confirming Cashfree has no live
+    /// or successful payments and terminating the remote order.
+    /// </summary>
+    public async Task<IActionResult> CancelUnpaidOrderAsync(
+        int hospitalId, Billing bill, HospitalPaymentOrder orderSnapshot, CancellationToken ct = default)
+    {
+        if (hospitalId <= 0 || bill == null || orderSnapshot == null ||
+            bill.HospitalId != hospitalId || orderSnapshot.HospitalId != hospitalId ||
+            orderSnapshot.BillingId != bill.Id || orderSnapshot.BranchId != bill.BranchId ||
+            orderSnapshot.PatientId != bill.PatientId)
+            return new ForbidResult();
+
+        if (orderSnapshot.Currency != "INR" || orderSnapshot.Amount <= 0m ||
+            decimal.Round(orderSnapshot.Amount, 2) != orderSnapshot.Amount ||
+            orderSnapshot.CashfreeCredentialId is null or <= 0 ||
+            string.IsNullOrWhiteSpace(orderSnapshot.GatewayOrderId))
+            return new ConflictObjectResult(new { message = "Order payment mapping is invalid for cancellation." });
+
+        if (!IsFinancialEnvironmentAllowed(orderSnapshot.Mode))
+            return new ConflictObjectResult(new { message = "Order mode does not match the configured financial environment." });
+
+        if (await _db.HospitalPaymentLinks.AsNoTracking().AnyAsync(x => x.HospitalPaymentOrderId == orderSnapshot.Id, ct))
+            return new ConflictObjectResult(new { message = "Use payment link revocation for link-backed orders." });
+
+        if (await _db.HospitalPaymentTransactions.AsNoTracking().AnyAsync(x => x.HospitalPaymentOrderId == orderSnapshot.Id, ct))
+            return new ConflictObjectResult(new { message = "Order already has a captured payment transaction." });
+
+        if (orderSnapshot.Status == "Cancelled")
+            return new OkObjectResult(new { orderSnapshot.LocalOrderId, status = "Cancelled", reservationReleased = true });
+
+        if (orderSnapshot.Status is not ("Pending" or "QrIssued" or "Expired" or "Failed"))
+            return new ConflictObjectResult(new { message = "Order cannot be cancelled in its current state. Check payment status first." });
+
+        try
+        {
+            var keyBytes = System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes("cancel-order:" + orderSnapshot.LocalOrderId));
+            var cancelKey = new Guid(keyBytes.AsSpan(0, 16));
+
+            await _gateway.TerminateOrderAsync(
+                hospitalId, orderSnapshot.Mode, orderSnapshot.GatewayOrderId,
+                orderSnapshot.CashfreeCredentialId.Value, cancelKey, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogWarning(ex,
+                "Order cancellation rejected. HospitalId={HospitalId}, OrderId={OrderId}",
+                hospitalId, orderSnapshot.Id);
+            return new ConflictObjectResult(new
+            {
+                message = ex.Message,
+                orderSnapshot.LocalOrderId
+            });
+        }
+        catch (Exception ex)
+        {
+            _db.ChangeTracker.Clear();
+            _logger.LogWarning(ex,
+                "Order cancellation outcome uncertain. HospitalId={HospitalId}, OrderId={OrderId}",
+                hospitalId, orderSnapshot.Id);
+            return new ObjectResult(new
+            {
+                message = "Order cancellation could not be confirmed. Check payment status before retrying.",
+                orderSnapshot.LocalOrderId
+            })
+            {
+                StatusCode = 502
+            };
+        }
+
+        await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var current = await _db.HospitalPaymentOrders
+            .FromSqlInterpolated($"SELECT * FROM [HospitalPaymentOrders] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {orderSnapshot.Id} AND [HospitalId] = {hospitalId}")
+            .SingleOrDefaultAsync(ct);
+
+        if (current == null || current.BillingId != bill.Id ||
+            current.BranchId != bill.BranchId || current.PatientId != bill.PatientId ||
+            current.Amount != orderSnapshot.Amount)
+            return new ConflictObjectResult(new { message = "Order changed during cancellation. Reload and check status." });
+
+        await _db.Entry(current).ReloadAsync(ct);
+
+        if (current.Status == "Cancelled")
+        {
+            await tx.CommitAsync(ct);
+            return new OkObjectResult(new { current.LocalOrderId, status = "Cancelled", reservationReleased = true });
+        }
+
+        if (current.Status is not ("Pending" or "QrIssued" or "Expired" or "Failed") ||
+            await _db.HospitalPaymentTransactions.AsNoTracking().AnyAsync(x => x.HospitalPaymentOrderId == current.Id, ct))
+            return new ConflictObjectResult(new { message = "Order state changed during cancellation. Reservation retained." });
+
+        var linkedAttempts = await _db.PatientAppointmentPayments
+            .FromSqlInterpolated($"SELECT * FROM [PatientAppointmentPayments] WITH (UPDLOCK, HOLDLOCK) WHERE [HospitalLocalOrderId] = {current.LocalOrderId} AND [HospitalId] = {hospitalId} AND [BillingId] = {bill.Id}")
+            .ToListAsync(ct);
+
+        if (linkedAttempts.Any(x => x.GatewayPaymentVerified || x.AllocationCompleted || x.Status == "Captured"))
+            return new ConflictObjectResult(new { message = "Linked appointment payment requires reconciliation. Reservation retained." });
+
+        var now = DateTime.UtcNow;
+        foreach (var attempt in linkedAttempts)
+        {
+            attempt.Status = "Cancelled";
+            attempt.UpdatedAtUtc = now;
+        }
+
+        current.Status = "Cancelled";
+        await _db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        return new OkObjectResult(new
+        {
+            current.LocalOrderId,
+            status = "Cancelled",
+            reservationReleased = true
+        });
     }
 }

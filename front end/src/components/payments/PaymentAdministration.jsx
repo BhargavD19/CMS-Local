@@ -446,7 +446,7 @@ function HospitalPaymentTools({ canEdit }) {
     </div>
     <label className="payment-api-check"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Confirm bill and amount before creating a payment request</label>
     <div className="payment-api-actions">
-      <button type="button" disabled={!canEdit || request.busy} onClick={() => request.run(async () => { if (!confirmed) throw new Error('Confirm the bill and amount first.'); return api.createHospitalQr({ billingId: billingRecordId(), amount: amountValue(), idempotencyKey: collectionKey('qr'), desktopBrowser: navigator.userAgent, desktopOs: navigator.platform }); })}>Create Cashfree QR</button>
+      <button type="button" disabled={!canEdit || request.busy} onClick={() => request.run(async () => { if (!confirmed) throw new Error('Confirm the bill and amount first.'); return api.createHospitalQr({ billingId: billingRecordId(), amount: amountValue(), idempotencyKey: collectionKey('qr'), ...api.desktopQrClientContext() }); })}>Create Cashfree QR</button>
       <button type="button" disabled={!canEdit || request.busy} onClick={() => request.run(async () => { if (!confirmed) throw new Error('Confirm the bill and amount first.'); return api.createHospitalPaymentLink({ billingId: billingRecordId(), amount: amountValue(), idempotencyKey: collectionKey('link') }); })}>Create payment link</button>
     </div>
     <div className="payment-api-grid"><RecordId title="QR ID, local order ID or payment link ID" value={recordId} onChange={event => setRecordId(event.target.value)} /></div>
