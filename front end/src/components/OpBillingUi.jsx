@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { PaidStamp, PaymentStatusBadge } from "./PaymentStatus";
 import { formatIndianCurrency } from "../utils/format";
+import { getDesktopPaymentEnvironment } from "../utils/desktopPaymentEnvironment";
 import "./OpBillingUi.css";
 import {
   createHospitalPaymentOrder,
@@ -463,6 +464,10 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
     const fresh = await refreshInvoice(); const outstanding = checkoutAmounts(fresh).balance;
     if (selectedAmount > outstanding) throw new Error('The amount exceeds the current invoice balance.');
     const kind = method === 'upi' ? 'qr' : 'checkout';
+    const qrEnvironment = kind === 'qr' ? getDesktopPaymentEnvironment() : null;
+    if (kind === 'qr' && !qrEnvironment) {
+      throw new Error('Dynamic UPI QR generation requires a supported desktop browser and operating system.');
+    }
     const fingerprint = kind + ':' + selectedAmount;
     let attempt = attempts.current[fingerprint];
     if (!attempt) { attempt = { key: crypto.randomUUID() }; attempts.current[fingerprint] = attempt; }

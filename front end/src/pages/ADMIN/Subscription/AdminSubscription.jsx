@@ -96,6 +96,7 @@ export default function AdminSubscription() {
   const [historyError, setHistoryError] = useState("");
   const [initialResumeAction, setInitialResumeAction] = useState(false);
   const [initialPurchaseNotice, setInitialPurchaseNotice] = useState("");
+  const [provisioningNoticeDismissed, setProvisioningNoticeDismissed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [plans, setPlans] = useState([]);
   const [paymentMethods, setPaymentMethods] = useState([]);
@@ -322,6 +323,16 @@ export default function AdminSubscription() {
   const currency = (value) => value == null ? "-" : formatIndianCurrency(value);
   const currentSubscriptionRaw = subscription?.raw?.currentSubscription || subscription?.raw?.CurrentSubscription || subscription?.raw || {};
   const paymentSubscription = mergeCurrentSubscriptionPayment(subscription, purchaseHistory);
+  const showProvisioningNotice = Boolean(subscription) && paymentSubscription.paidAmount == null && !paymentSubscription.paymentStatus;
+  useEffect(() => {
+    if (!showProvisioningNotice) {
+      setProvisioningNoticeDismissed(false);
+      return undefined;
+    }
+
+    const timer = window.setTimeout(() => setProvisioningNoticeDismissed(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, [showProvisioningNotice]);
   const paymentRaw = paymentSubscription?.paymentHistoryRaw || currentSubscriptionRaw;
   const scheduledSubscription = normalizeScheduledSubscription(subscription, purchaseHistory, renewals, plans);
   const allowedActions = subscription?.raw?.allowedActions ?? subscription?.allowedActions ?? null;
@@ -404,7 +415,7 @@ export default function AdminSubscription() {
     {loading || (!hasSubscriptionHistory && historyLoading) ? <div className="sa-state">Loading...</div> : subscription && hasSubscriptionHistory && !pendingInitialPurchase ? <>
     <section className="sa-form-card">
       <h3>Plan Summary</h3>
-      {paymentSubscription.paidAmount == null && !paymentSubscription.paymentStatus && <p className="sa-state" role="status">This active subscription term was provisioned without an online purchase record{scheduledSubscription ? "; details of your paid renewal are shown in Scheduled Renewal below" : ""}.</p>}
+      {showProvisioningNotice && !provisioningNoticeDismissed && <p className="sa-state" role="status">This active subscription term was provisioned without an online purchase record{scheduledSubscription ? "; details of your paid renewal are shown in Scheduled Renewal below" : ""}.</p>}
       <div className="sa-form-grid">{details.map(([label, value], index) => <div className="sa-form-field" key={label}><label htmlFor={"subscription-detail-" + index}>{label}</label><input id={"subscription-detail-" + index} readOnly value={value == null || value === "" ? "-" : value} /></div>)}</div>
     </section>
     {scheduledSubscription && <section className="sa-form-card" aria-label="Scheduled renewal">
