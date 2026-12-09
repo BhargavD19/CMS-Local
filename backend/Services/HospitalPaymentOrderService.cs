@@ -214,6 +214,8 @@ public sealed class HospitalPaymentOrderService
         decimal charge = 0m;
         decimal available;
         var reusedExistingOrder = false;
+        string? previousOrderStatus = null;
+        string? expectedGatewayPaymentId = null;
 
         // Reserve the invoice amount before contacting Cashfree.
         await using (var reservation =
@@ -341,6 +343,8 @@ public sealed class HospitalPaymentOrderService
                         });
                     }
 
+                    previousOrderStatus = compatibleOrder.Status;
+                    expectedGatewayPaymentId = compatibleOrder.GatewayPaymentId;
                     charge = compatibleOrder.Amount;
                     order = compatibleOrder;
                     order.Status = "QrInitiating";
@@ -486,6 +490,33 @@ public sealed class HospitalPaymentOrderService
             {
                 var remoteOrder = await _gateway.FetchOrderAsync(hospitalId, order.Mode,
                     order.GatewayOrderId!, order.CashfreeCredentialId!.Value, ct);
+                var remoteOrderStatus = remoteOrder.TryGetProperty("order_status", out var statusElement) &&
+                    statusElement.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? statusElement.GetString()
+                    : null;
+                if (!string.Equals(remoteOrderStatus, "ACTIVE", StringComparison.OrdinalIgnoreCase))
+                {
+                    _db.Entry(order).State = EntityState.Detached;
+                    if (previousOrderStatus != null)
+                    {
+                        var restoredStatus = string.Equals(remoteOrderStatus, "EXPIRED", StringComparison.OrdinalIgnoreCase)
+                            ? "Expired"
+                            : previousOrderStatus;
+                        await RestoreReusedOrderStatusAsync(
+                            hospitalId, order.Id, expectedGatewayPaymentId, restoredStatus, ct);
+                    }
+
+                    var conflictMessage = string.Equals(remoteOrderStatus, "PAID", StringComparison.OrdinalIgnoreCase)
+                        ? "Cashfree already recorded a payment for this order. Refresh payment status to confirm it."
+                        : $"Existing Cashfree order status is {remoteOrderStatus ?? "unavailable"}. Check payment status or cancel the unpaid request before retrying.";
+                    return new ConflictObjectResult(new
+                    {
+                        message = conflictMessage,
+                        order.LocalOrderId,
+                        gatewayOrderStatus = remoteOrderStatus
+                    });
+                }
+
                 if (!remoteOrder.TryGetProperty("order_expiry_time", out var expiryValue) ||
                     expiryValue.ValueKind != System.Text.Json.JsonValueKind.String ||
                     !DateTimeOffset.TryParse(expiryValue.GetString(), CultureInfo.InvariantCulture,
@@ -497,10 +528,14 @@ public sealed class HospitalPaymentOrderService
 
             if (qr)
             {
-                // Separate deterministic mutation key from Create Order's key.
-                // It is derived from the durable local order identity.
+                // Separate deterministic mutation key from Create Order's key, scoped by
+                // the client attempt and prior gateway payment attempt so recovery can
+                // safely request a fresh dynamic QR without HTTP 422 idempotency conflicts.
+                var attemptSeed = string.IsNullOrWhiteSpace(idempotencyKey)
+                    ? $"hospital-qr:{order.LocalOrderId}:{expectedGatewayPaymentId ?? "initial"}"
+                    : $"hospital-qr:{order.LocalOrderId}:{idempotencyKey}:{expectedGatewayPaymentId ?? "initial"}";
                 var keyBytes = System.Security.Cryptography.SHA256.HashData(
-                    System.Text.Encoding.UTF8.GetBytes("hospital-qr:" + order.LocalOrderId));
+                    System.Text.Encoding.UTF8.GetBytes(attemptSeed));
                 var qrAttemptKey = new Guid(keyBytes.AsSpan(0, 16));
                 // Cashfree PG 2023-08-01 requires UPI QR transaction_expiry_time between 1 and 3 minutes.
                 var minQrExpiry = DateTimeOffset.UtcNow.AddMinutes(1);
@@ -508,16 +543,39 @@ public sealed class HospitalPaymentOrderService
                 if (qrExpiry > remoteExpiry) qrExpiry = remoteExpiry;
                 if (qrExpiry <= minQrExpiry)
                     throw new InvalidOperationException("Cashfree order expiry is too soon to generate a dynamic UPI QR.");
-                var result = await _gateway.CreateDynamicQrAsync(hospitalId, order.Mode,
-                    order.GatewayOrderId!, charge, order.CashfreeCredentialId.Value,
-                    qrAttemptKey, qrExpiry, desktopBrowser!, desktopOs!, ct);
+
+                HospitalCashfreeGatewayService.DynamicQrResult result;
+                try
+                {
+                    result = await _gateway.CreateDynamicQrAsync(hospitalId, order.Mode,
+                        order.GatewayOrderId!, charge, order.CashfreeCredentialId.Value,
+                        qrAttemptKey, qrExpiry, desktopBrowser!, desktopOs!, ct);
+                }
+                catch (InvalidOperationException ex) when (
+                    ex.Message.StartsWith("Existing payment attempt", StringComparison.Ordinal) ||
+                    ex.Message.StartsWith("Cashfree order is not eligible", StringComparison.Ordinal) ||
+                    ex.Message.StartsWith("QR expiry exceeds", StringComparison.Ordinal))
+                {
+                    if (previousOrderStatus != null)
+                    {
+                        await RestoreReusedOrderStatusAsync(
+                            hospitalId, order.Id, expectedGatewayPaymentId, previousOrderStatus, ct);
+                    }
+
+                    return new ConflictObjectResult(new
+                    {
+                        message = "An active or completed UPI QR attempt already exists for this order. Refresh payment status or wait for the current QR to expire before generating a new one.",
+                        order.LocalOrderId,
+                        status = previousOrderStatus ?? order.Status
+                    });
+                }
 
                 // The payment ID identifies an attempt, not a captured payment.
                 // Do not mark the invoice paid here. A webhook may win this race.
                 var saved = await _db.HospitalPaymentOrders
                     .Where(x => x.Id == order.Id && x.HospitalId == hospitalId &&
                         x.Status == "QrInitiating" &&
-                        (x.GatewayPaymentId == null || x.GatewayPaymentId == result.GatewayPaymentId))
+                        (x.GatewayPaymentId == expectedGatewayPaymentId || x.GatewayPaymentId == result.GatewayPaymentId))
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(x => x.GatewayPaymentId, result.GatewayPaymentId)
                         .SetProperty(x => x.ExpiresAt, (DateTime?)remoteExpiry.UtcDateTime)
@@ -674,9 +732,9 @@ public sealed class HospitalPaymentOrderService
     /// <summary>
     /// Finds a single active unpaid order on the invoice that matches the current
     /// merchant, credential, currency, and requested amount so it can be safely
-    /// reused without creating a duplicate reservation. When initiating a QR, an
-    /// unissued QrInitiating order (GatewayPaymentId == null) is also eligible,
-    /// as CreateDynamicQrAsync independently verifies Cashfree payments first.
+    /// reused without creating a duplicate reservation. When initiating a QR, unpaid
+    /// Pending, QrInitiating, QrIssued, Expired, and Failed orders are eligible
+    /// because CreateDynamicQrAsync verifies Cashfree payments before issuing a QR.
     /// Caller must hold the invoice Serializable transaction lock.
     /// </summary>
     private async Task<HospitalPaymentOrder?> FindCompatiblePendingOrderAsync(
@@ -691,7 +749,7 @@ public sealed class HospitalPaymentOrderService
         var minExpiry = DateTime.UtcNow.AddMinutes(1);
         var candidates = qr
             ? await _db.HospitalPaymentOrders
-                .FromSqlInterpolated($"SELECT * FROM [HospitalPaymentOrders] WITH (UPDLOCK, HOLDLOCK) WHERE [HospitalId] = {hospitalId} AND [BillingId] = {bill.Id} AND [Status] IN (N'Pending', N'QrInitiating')")
+                .FromSqlInterpolated($"SELECT * FROM [HospitalPaymentOrders] WITH (UPDLOCK, HOLDLOCK) WHERE [HospitalId] = {hospitalId} AND [BillingId] = {bill.Id} AND [Status] IN (N'Pending', N'QrInitiating', N'QrIssued', N'Expired', N'Failed')")
                 .ToListAsync(ct)
             : await _db.HospitalPaymentOrders
                 .FromSqlInterpolated($"SELECT * FROM [HospitalPaymentOrders] WITH (UPDLOCK, HOLDLOCK) WHERE [HospitalId] = {hospitalId} AND [BillingId] = {bill.Id} AND [Status] = N'Pending'")
@@ -707,10 +765,10 @@ public sealed class HospitalPaymentOrderService
                 candidate.CashfreeCredentialId != credentialId ||
                 string.IsNullOrWhiteSpace(candidate.GatewayOrderId) ||
                 string.IsNullOrWhiteSpace(candidate.PaymentSessionId) ||
-                !string.IsNullOrWhiteSpace(candidate.GatewayPaymentId) ||
+                (!qr && !string.IsNullOrWhiteSpace(candidate.GatewayPaymentId)) ||
                 (candidate.ExpiresAt.HasValue && candidate.ExpiresAt.Value <= minExpiry) ||
                 (candidate.IdempotencyKey != null &&
-                 (candidate.IdempotencyKey.StartsWith("qr:", StringComparison.OrdinalIgnoreCase) ||
+                 ((!qr && candidate.IdempotencyKey.StartsWith("qr:", StringComparison.OrdinalIgnoreCase)) ||
                   candidate.IdempotencyKey.StartsWith("appt:", StringComparison.OrdinalIgnoreCase))))
                 continue;
 
@@ -1078,7 +1136,19 @@ public sealed class HospitalPaymentOrderService
         });
     }
 
+    private Task<int> RestoreReusedOrderStatusAsync(
+        int hospitalId,
+        long orderId,
+        string? expectedGatewayPaymentId,
+        string restoredStatus,
+        CancellationToken ct) =>
+        _db.HospitalPaymentOrders
+            .Where(x => x.Id == orderId && x.HospitalId == hospitalId &&
+                x.Status == "QrInitiating" &&
+                x.GatewayPaymentId == expectedGatewayPaymentId)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.Status, restoredStatus), ct);
+
     private static bool IsCancellableOrder(HospitalPaymentOrder order) =>
-        order.Status is "Pending" or "QrIssued" or "Expired" or "Failed" ||
-        (order.Status == "QrInitiating" && string.IsNullOrWhiteSpace(order.GatewayPaymentId));
+        order.Status is "Pending" or "QrInitiating" or "QrIssued" or "Expired" or "Failed";
 }

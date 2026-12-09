@@ -1056,7 +1056,9 @@ export const PAYMENT_API_CONTRACTS = {
     "method": "POST",
     "path": "hospital-payments/qrs/orders/{localOrderId}/reconcile",
     "auth": "hospital",
-    "query": []
+    "query": [
+      "waitForPayment"
+    ]
   },
   "GET hospital-payments/links/{id}": {
     "method": "GET",

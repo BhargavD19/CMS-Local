@@ -1,7 +1,35 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { InvoicePaymentCheckout } from './OpBillingUi';
 import * as api from '../utils/paymentApi';
+
+const mockDesktopNavigator = () => {
+  jest.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'
+  );
+  jest.spyOn(window.navigator, 'platform', 'get').mockReturnValue('Win32');
+};
+
+const captureQrPollInterval = () => {
+  const realSetInterval = global.setInterval;
+  const realClearInterval = global.clearInterval;
+  const state = { callback: null };
+  jest.spyOn(global, 'setInterval').mockImplementation((fn, ms, ...args) => {
+    if (ms === 3000) {
+      state.callback = fn;
+      return 9999;
+    }
+    return realSetInterval(fn, ms, ...args);
+  });
+  jest.spyOn(global, 'clearInterval').mockImplementation((id) => {
+    if (id === 9999) {
+      state.callback = null;
+      return undefined;
+    }
+    return realClearInterval(id);
+  });
+  return () => state.callback;
+};
 
 describe('OpBillingUi InvoicePaymentCheckout', () => {
   beforeEach(() => {
@@ -63,12 +91,7 @@ describe('OpBillingUi InvoicePaymentCheckout', () => {
   });
 
   test('shows pending Cashfree order reservation, allows cancelling unpaid order, and then generates UPI QR', async () => {
-    const userAgentSpy = jest.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36'
-    );
-    const platformSpy = jest.spyOn(window.navigator, 'platform', 'get').mockReturnValue('Win32');
-    expect(userAgentSpy).toBeDefined();
-    expect(platformSpy).toBeDefined();
+    mockDesktopNavigator();
     jest.spyOn(api, 'loadInvoicePaymentSettings').mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }));
     jest.spyOn(api, 'fetchInvoiceForCheckout').mockResolvedValue({
       id: 8,
@@ -182,5 +205,150 @@ describe('OpBillingUi InvoicePaymentCheckout', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Check payment status' }));
     expect(await screen.findByText(/No completed payment found at Cashfree yet/i)).toBeInTheDocument();
+  });
+
+  test('auto-reconciles active UPI QR payment, updates invoice status, and closes modal without manual refresh', async () => {
+    mockDesktopNavigator();
+    const getPollCallback = captureQrPollInterval();
+
+    jest.spyOn(api, 'loadInvoicePaymentSettings').mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }));
+    jest.spyOn(api, 'fetchInvoiceForCheckout')
+      .mockResolvedValueOnce({
+        id: 9,
+        invoiceNumber: 'BILL-9',
+        patientName: 'Asha',
+        totalAmount: 500,
+        paidAmount: 0,
+        outstandingAmount: 500,
+        status: 'Pending',
+      })
+      .mockResolvedValueOnce({
+        id: 9,
+        invoiceNumber: 'BILL-9',
+        patientName: 'Asha',
+        totalAmount: 500,
+        paidAmount: 0,
+        outstandingAmount: 500,
+        status: 'Pending',
+      })
+      .mockResolvedValue({
+        id: 9,
+        invoiceNumber: 'BILL-9',
+        patientName: 'Asha',
+        totalAmount: 500,
+        paidAmount: 500,
+        outstandingAmount: 0,
+        status: 'Paid',
+      });
+
+    jest.spyOn(api, 'fetchHospitalBillingOrders')
+      .mockResolvedValueOnce({ billingId: 9, reservedAmount: 0, availableAmount: 500, orders: [] })
+      .mockResolvedValueOnce({ billingId: 9, reservedAmount: 0, availableAmount: 500, orders: [] })
+      .mockResolvedValueOnce({
+        billingId: 9,
+        reservedAmount: 500,
+        availableAmount: 0,
+        orders: [{ localOrderId: 'order-bill-9', amount: 500, status: 'QrIssued', isQrOrder: true }],
+      })
+      .mockResolvedValue({ billingId: 9, reservedAmount: 0, availableAmount: 0, orders: [] });
+
+    jest.spyOn(api, 'createHospitalQr').mockResolvedValueOnce({
+      localOrderId: 'order-bill-9',
+      mode: 'Test',
+      amount: 500,
+      status: 'QrIssued',
+      action: 'custom',
+      data: { url: null, payload: { qrcode: 'iVBORw0KGgoAAAANSUhEUg==' } },
+    });
+
+    const reconcileSpy = jest.spyOn(api, 'reconcileHospitalQrOrder')
+      .mockResolvedValueOnce({
+        localOrderId: 'order-bill-9',
+        status: 'QrIssued',
+        awaitingPayment: true,
+        paymentConfirmed: false,
+      })
+      .mockResolvedValueOnce({
+        localOrderId: 'order-bill-9',
+        status: 'Captured',
+        paymentConfirmed: true,
+        billingStatus: 'Paid',
+      });
+
+    const onUpdated = jest.fn();
+    const onClose = jest.fn();
+
+    render(
+      <InvoicePaymentCheckout
+        invoice={{ id: 9, invoiceNumber: 'BILL-9', totalAmount: 500, paidAmount: 0, status: 'Pending' }}
+        onUpdated={onUpdated}
+        onClose={onClose}
+      />
+    );
+
+    const generateBtn = screen.getByRole('button', { name: 'Generate UPI QR' });
+    await waitFor(() => expect(generateBtn).toBeEnabled());
+    fireEvent.click(generateBtn);
+    expect(await screen.findByAltText(/Cashfree UPI QR/i)).toBeInTheDocument();
+    await waitFor(() => expect(getPollCallback()).toEqual(expect.any(Function)));
+
+    await act(async () => { await getPollCallback()(); });
+    expect(reconcileSpy).toHaveBeenNthCalledWith(1, 'order-bill-9', { waitForPayment: true });
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => { await getPollCallback()(); });
+    await waitFor(() => {
+      expect(onUpdated).toHaveBeenCalledWith(expect.objectContaining({ id: 9, status: 'Paid', paidAmount: 500, outstandingAmount: 0 }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  test('clears expired UPI QR attempt on poll so staff can regenerate a QR cleanly', async () => {
+    mockDesktopNavigator();
+    const getPollCallback = captureQrPollInterval();
+
+    jest.spyOn(api, 'loadInvoicePaymentSettings').mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }));
+    jest.spyOn(api, 'fetchInvoiceForCheckout').mockResolvedValue({
+      id: 10,
+      invoiceNumber: 'BILL-10',
+      patientName: 'Ravi',
+      totalAmount: 500,
+      paidAmount: 0,
+      outstandingAmount: 500,
+      status: 'Pending',
+    });
+    jest.spyOn(api, 'fetchHospitalBillingOrders').mockResolvedValue({
+      billingId: 10,
+      reservedAmount: 500,
+      availableAmount: 0,
+      orders: [{ localOrderId: 'order-bill-10', amount: 500, status: 'QrIssued', isQrOrder: true }],
+    });
+    jest.spyOn(api, 'createHospitalQr').mockResolvedValueOnce({
+      localOrderId: 'order-bill-10',
+      mode: 'Test',
+      amount: 500,
+      status: 'QrIssued',
+      action: 'custom',
+      data: { url: null, payload: { qrcode: 'iVBORw0KGgoAAAANSUhEUg==' } },
+    });
+    jest.spyOn(api, 'reconcileHospitalQrOrder').mockResolvedValueOnce({
+      localOrderId: 'order-bill-10',
+      status: 'Failed',
+      qrAttemptExpired: true,
+      paymentConfirmed: false,
+    });
+
+    render(<InvoicePaymentCheckout invoice={{ id: 10, invoiceNumber: 'BILL-10', totalAmount: 500, paidAmount: 0, status: 'Pending' }} />);
+
+    const generateBtn = screen.getByRole('button', { name: 'Generate UPI QR' });
+    await waitFor(() => expect(generateBtn).toBeEnabled());
+    fireEvent.click(generateBtn);
+    expect(await screen.findByAltText(/Cashfree UPI QR/i)).toBeInTheDocument();
+    await waitFor(() => expect(getPollCallback()).toEqual(expect.any(Function)));
+
+    await act(async () => { await getPollCallback()(); });
+    expect(await screen.findByText(/The UPI QR request expired or was not completed/i)).toBeInTheDocument();
+    expect(screen.queryByAltText(/Cashfree UPI QR/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Generate UPI QR' })).toBeEnabled();
   });
 });

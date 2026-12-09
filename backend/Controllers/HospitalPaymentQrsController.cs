@@ -646,7 +646,8 @@ public sealed class HospitalPaymentQrsController : ControllerBase
         [FromServices] HospitalCashfreeGatewayService gateway,
         [FromServices] HospitalPaymentAllocationService allocator,
         [FromServices] ILogger<HospitalPaymentQrsController> logger,
-        CancellationToken ct)
+        [FromQuery] bool waitForPayment = false,
+        CancellationToken ct = default)
     {
         Response.Headers["Cache-Control"] = "no-store";
         if (HospitalId <= 0) return Forbid();
@@ -679,6 +680,37 @@ public sealed class HospitalPaymentQrsController : ControllerBase
             var successful = attempts.EnumerateArray()
                 .Where(x => ReadGatewayText(x, "payment_status") == "SUCCESS").Take(2).ToList();
             if (successful.Count == 0)
+            {
+                if (waitForPayment)
+                {
+                    var attemptList = attempts.EnumerateArray().ToList();
+                    var currentAttempt = !string.IsNullOrWhiteSpace(order.GatewayPaymentId)
+                        ? attemptList.FirstOrDefault(x =>
+                            ReadGatewayText(x, "cf_payment_id") == order.GatewayPaymentId)
+                        : default;
+                    var attemptStatus = currentAttempt.ValueKind == JsonValueKind.Object
+                        ? ReadGatewayText(currentAttempt, "payment_status")
+                        : null;
+                    var qrAttemptExpired = !string.IsNullOrWhiteSpace(attemptStatus) &&
+                        attemptStatus is "FAILED" or "USER_DROPPED" or "CANCELLED" or "VOID";
+
+                    return Ok(new
+                    {
+                        order.LocalOrderId,
+                        order.BillingId,
+                        status = qrAttemptExpired ? "Failed" : order.Status,
+                        gatewayPaymentStatus = attemptStatus,
+                        qrAttemptExpired,
+                        awaitingPayment = !qrAttemptExpired,
+                        paymentConfirmed = false,
+                        reservationReleaseConfirmed = false,
+                        billingStatus = bill.Status,
+                        message = qrAttemptExpired
+                            ? "The UPI QR attempt expired or was not completed. Generate a new QR or check status."
+                            : "Awaiting completed payment from Cashfree."
+                    });
+                }
+
                 return Conflict(new
                 {
                     status = "AwaitingPayment",
@@ -686,6 +718,7 @@ public sealed class HospitalPaymentQrsController : ControllerBase
                     reservationReleaseConfirmed = false,
                     message = "No successful payment verified. Do not assume the reservation is released."
                 });
+            }
             if (successful.Count != 1)
                 return Conflict(new { status = "ReviewRequired", message = "Multiple successful payment attempts." });
             var payment = successful[0];

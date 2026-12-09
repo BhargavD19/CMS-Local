@@ -340,7 +340,7 @@ export const acceptHospitalDispute = (disputeId, idempotencyKey) => paymentApi('
 export const acceptCmsDispute = (disputeId) => paymentApi('POST cms/payments/reports/disputes/{disputeId}/accept', { params: { disputeId } });
 
 export const fetchHospitalQrOrder = localOrderId => paymentApi("GET hospital-payments/qrs/orders/{localOrderId}", { params: { localOrderId } });
-export const reconcileHospitalQrOrder = localOrderId => paymentApi("POST hospital-payments/qrs/orders/{localOrderId}/reconcile", { params: { localOrderId } });
+export const reconcileHospitalQrOrder = (localOrderId, query = {}) => paymentApi("POST hospital-payments/qrs/orders/{localOrderId}/reconcile", { params: { localOrderId }, query });
 export const fetchHospitalPaymentLink = id => paymentApi("GET hospital-payments/links/{id}", { params: { id } });
 export const reconcileHospitalPaymentLink = id => paymentApi("POST hospital-payments/links/{id}/reconcile", { params: { id } });
 
