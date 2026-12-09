@@ -20,12 +20,10 @@ import {
   fetchHospitalBillingOrders,
   cancelHospitalPaymentOrder,
   createHospitalQr,
-  fetchHospitalQrOrder,
   reconcileHospitalQrOrder,
   fetchInvoiceForCheckout,
   loadInvoicePaymentSettings,
   readInvoicePaymentTemplate,
-  desktopQrClientContext,
 } from '../utils/paymentApi';
 import { unwrapPaymentData, paymentAmount } from '../utils/paymentApi';
 import { runVerifiedCheckout } from '../utils/paymentApi';
@@ -379,9 +377,10 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
   const [instructions, setInstructions] = useState(null), [instructionError, setInstructionError] = useState('');
   const [order, setOrder] = useState(null), [billingOrders, setBillingOrders] = useState(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
-  const lock = useRef(false), attempts = useRef({}), callback = useRef(onUpdated), lastPaid = useRef(0);
+  const lock = useRef(false), attempts = useRef({}), callback = useRef(onUpdated), closeCallback = useRef(onClose), lastPaid = useRef(0);
   const previousFocus = useRef(typeof document !== 'undefined' ? document.activeElement : null);
   callback.current = onUpdated;
+  closeCallback.current = onClose;
   const { total, paid, balance } = checkoutAmounts(bill);
   const loadOrders = async () => {
     if (!id) return null;
@@ -434,34 +433,73 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
       setAmount(nextAmount.toFixed(2));
       setNotice(figures.balance === 0 ? 'Payment verified and invoice fully paid.' : 'Partial payment verified. You can pay the remaining balance.');
       if (callback.current) await callback.current(fresh);
+      if (figures.balance === 0) closeCallback.current?.();
     }
     return fresh;
   };
   useEffect(() => {
     if (!order?.localOrderId || !ready) return undefined;
     let stopped = false, running = false, count = 0;
-    const timer = setInterval(async () => {
-      if (running || stopped || lock.current || ++count > 60) { if (count > 60) clearInterval(timer); return; }
+    const pollMs = order.kind === 'qr' ? 3000 : 5000;
+    const maxPolls = order.kind === 'qr' ? 100 : 60;
+    const checkStatus = async () => {
+      if (running || stopped || lock.current || ++count > maxPolls) {
+        if (count > maxPolls) clearInterval(timer);
+        return;
+      }
       running = true;
       try {
-        const state = unwrapPaymentData(await (order.kind === 'qr' ? fetchHospitalQrOrder : fetchHospitalPaymentOrder)(order.localOrderId));
+        const state = unwrapPaymentData(
+          order.kind === 'qr'
+            ? await reconcileHospitalQrOrder(order.localOrderId, { waitForPayment: true })
+            : await fetchHospitalPaymentOrder(order.localOrderId)
+        );
+        if (stopped) return;
         const status = String(state?.paymentStatus ?? state?.status ?? state?.orderStatus ?? '').toLowerCase();
-        if (!stopped && ['expired','failed','cancelled','canceled'].includes(status)) { setOrder(null); attempts.current = {}; await loadOrders(); setNotice('The payment request is ' + status + '. You can generate a new request after checking the invoice balance.'); clearInterval(timer); return; }
-        if (!stopped && ['paid','success','completed','partiallypaid','captured'].includes(status)) await refreshInvoice();
+        if (state?.qrAttemptExpired || ['expired', 'failed', 'cancelled', 'canceled', 'user_dropped'].includes(status)) {
+          setOrder(null);
+          attempts.current = {};
+          await loadOrders();
+          setNotice(
+            order.kind === 'qr'
+              ? 'The UPI QR request expired or was not completed. Click Generate UPI QR to create a new QR.'
+              : 'The payment request is ' + status + '. You can generate a new request after checking the invoice balance.'
+          );
+          clearInterval(timer);
+          return;
+        }
+        if (state?.paymentConfirmed || ['paid', 'success', 'completed', 'partiallypaid', 'captured'].includes(status)) {
+          clearInterval(timer);
+          await refreshInvoice();
+        }
       } catch { /* Keep manual reconciliation available when polling cannot reach the gateway. */ }
       finally { running = false; }
-    }, 5000);
-    return () => { stopped = true; clearInterval(timer); };
+    };
+    const timer = setInterval(checkStatus, pollMs);
+    const onFocusOrVisible = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void checkStatus();
+      }
+    };
+    if (typeof window !== 'undefined') window.addEventListener('focus', onFocusOrVisible);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      if (typeof window !== 'undefined') window.removeEventListener('focus', onFocusOrVisible);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, [order?.localOrderId, order?.kind, ready]);
   const execute = async action => {
     if (lock.current) return; lock.current = true; setBusy(true); setError(''); setNotice('');
-    try { await action(); } catch (failure) { setError(failure.message || 'Payment could not be completed.'); if (failure?.status === 409) await loadOrders(); }
+    try { await action(); } catch (failure) { setError(failure.message || 'Payment could not be completed.'); if (failure?.status === 409 || failure?.status === 502) await loadOrders(); }
     finally { lock.current = false; setBusy(false); }
   };
   const create = () => execute(async () => {
     if (!ready || !canPay) throw new Error('You cannot initiate payment for this invoice.');
     const selectedAmount = paymentAmount(amount);
     const fresh = await refreshInvoice(); const outstanding = checkoutAmounts(fresh).balance;
+    if (outstanding === 0) return;
     if (selectedAmount > outstanding) throw new Error('The amount exceeds the current invoice balance.');
     const kind = method === 'upi' ? 'qr' : 'checkout';
     const qrEnvironment = kind === 'qr' ? getDesktopPaymentEnvironment() : null;
@@ -472,7 +510,21 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
     let attempt = attempts.current[fingerprint];
     if (!attempt) { attempt = { key: crypto.randomUUID() }; attempts.current[fingerprint] = attempt; }
     if (order?.kind === 'checkout' && order.response) attempt.response = order.response;
-    if (!attempt.response) attempt.response = await (kind === 'qr' ? createHospitalQr : createHospitalPaymentOrder)({ billingId: Number(id), amount: selectedAmount, idempotencyKey: attempt.key, ...(kind === 'qr' ? desktopQrClientContext() : {}) });
+    if (!attempt.response) {
+      try {
+        attempt.response = await (kind === 'qr' ? createHospitalQr : createHospitalPaymentOrder)({ billingId: Number(id), amount: selectedAmount, idempotencyKey: attempt.key, ...(kind === 'qr' ? qrEnvironment : {}) });
+      } catch (failure) {
+        if (kind === 'qr') {
+          delete attempts.current[fingerprint];
+          if (failure?.status === 409 && failure?.payload?.localOrderId && failure?.payload?.gatewayOrderStatus === 'PAID') {
+            await reconcileHospitalQrOrder(failure.payload.localOrderId);
+            await refreshInvoice();
+            return;
+          }
+        }
+        throw failure;
+      }
+    }
     const response = readOrderResponse(attempt.response);
     const localOrderId = response?.localOrderId ?? response?.order?.localOrderId ?? response?.checkout?.localOrderId;
     if (!localOrderId) throw new Error('The backend did not return a local order ID. Check invoice status before trying again.');

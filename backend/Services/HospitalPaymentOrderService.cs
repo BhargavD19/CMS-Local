@@ -210,9 +210,12 @@ public sealed class HospitalPaymentOrderService
         if (!System.Text.RegularExpressions.Regex.IsMatch(phone, "^[0-9]{10}$"))
             return new BadRequestObjectResult(new { message = "Valid 10-digit patient phone is required." });
 
-        HospitalPaymentOrder order;
-        decimal charge;
+        HospitalPaymentOrder order = null!;
+        decimal charge = 0m;
         decimal available;
+        var reusedExistingOrder = false;
+        string? previousOrderStatus = null;
+        string? expectedGatewayPaymentId = null;
 
         // Reserve the invoice amount before contacting Cashfree.
         await using (var reservation =
@@ -311,76 +314,116 @@ public sealed class HospitalPaymentOrderService
                 return balanceError;
 
             available = balance!.Available;
+            var requestedAmount = amount ?? available;
 
-            if (available <= 0)
+            if ((available <= 0 || requestedAmount > available) && !appointmentId.HasValue)
             {
-                return new ConflictObjectResult(new
+                var compatibleOrder = await FindCompatiblePendingOrderAsync(
+                    hospitalId, bill, merchant.Mode, credential.Id, amount, qr, ct);
+                if (compatibleOrder != null)
                 {
-                    message =
-                        "Invoice has no unreserved outstanding balance.",
-                    outstandingAmount = balance.Outstanding,
-                    reservedAmount = balance.TotalReserved,
-                    reservedPaymentLinkAmount = balance.LinkReserved
-                });
+                    if (!qr)
+                    {
+                        return ReuseExistingOrder(
+                            hospitalId,
+                            bill,
+                            compatibleOrder.Amount,
+                            compatibleOrder,
+                            false);
+                    }
+
+                    if (compatibleOrder.Amount > balance.Outstanding)
+                    {
+                        return new ConflictObjectResult(new
+                        {
+                            message = "Existing order exceeds current outstanding invoice balance.",
+                            outstandingAmount = balance.Outstanding,
+                            reservedAmount = balance.TotalReserved,
+                            reservedPaymentLinkAmount = balance.LinkReserved
+                        });
+                    }
+
+                    previousOrderStatus = compatibleOrder.Status;
+                    expectedGatewayPaymentId = compatibleOrder.GatewayPaymentId;
+                    charge = compatibleOrder.Amount;
+                    order = compatibleOrder;
+                    order.Status = "QrInitiating";
+                    reusedExistingOrder = true;
+                }
             }
 
-            charge = amount ?? available;
-
-            if (charge <= 0 ||
-                charge > available ||
-                decimal.Round(charge, 2) != charge)
+            if (!reusedExistingOrder)
             {
-                return new BadRequestObjectResult(new
+                if (available <= 0)
                 {
-                    message =
-                        "Payment amount must be positive and " +
-                        "cannot exceed the available balance.",
-                    availableAmount = available
-                });
-            }
+                    return new ConflictObjectResult(new
+                    {
+                        message =
+                            "Invoice has no unreserved outstanding balance.",
+                        outstandingAmount = balance.Outstanding,
+                        reservedAmount = balance.TotalReserved,
+                        reservedPaymentLinkAmount = balance.LinkReserved
+                    });
+                }
 
-            order = new HospitalPaymentOrder
-            {
-                HospitalId = hospitalId,
-                BillingId = bill.Id,
-                PatientId = bill.PatientId,
-                BranchId = bill.BranchId,
-                Amount = charge,
-                Currency = "INR",
-                Mode = merchant.Mode,
-                IdempotencyKey = idempotencyKey,
-                Status = "Creating",
-                CashfreeCredentialId = credential.Id,
-                ExpiresAt = null
-            };
+                charge = amount ?? available;
 
-            order.GatewayOrderId = order.LocalOrderId;
-            _db.HospitalPaymentOrders.Add(order);
-
-            if (appointmentId.HasValue)
-            {
-                // Both records commit together before the remote order is created.
-                _db.PatientAppointmentPayments.Add(new PatientAppointmentPayment
+                if (charge <= 0 ||
+                    charge > available ||
+                    decimal.Round(charge, 2) != charge)
                 {
-                    AppointmentId = appointmentId.Value,
+                    return new BadRequestObjectResult(new
+                    {
+                        message =
+                            "Payment amount must be positive and " +
+                            "cannot exceed the available balance.",
+                        availableAmount = available
+                    });
+                }
+
+                order = new HospitalPaymentOrder
+                {
                     HospitalId = hospitalId,
+                    BillingId = bill.Id,
                     PatientId = bill.PatientId,
                     BranchId = bill.BranchId,
-                    BillingId = bill.Id,
                     Amount = charge,
                     Currency = "INR",
-                    Mode = order.Mode,
-                    Provider = "Cashfree",
-                    CashfreeCredentialId = credential.Id,
-                    ProviderMerchantAccountId = merchant.ProviderMerchantAccountId,
-                    LocalOrderId = order.LocalOrderId,
-                    HospitalLocalOrderId = order.LocalOrderId,
-                    GatewayOrderId = order.GatewayOrderId,
-                    GatewayIdempotencyKey = Guid.ParseExact(order.LocalOrderId, "N"),
+                    Mode = merchant.Mode,
                     IdempotencyKey = idempotencyKey,
-                    RequestFingerprint = idempotencyKey![5..],
-                    Status = "Creating"
-                });
+                    Status = "Creating",
+                    CashfreeCredentialId = credential.Id,
+                    ExpiresAt = null
+                };
+
+                order.GatewayOrderId = order.LocalOrderId;
+                _db.HospitalPaymentOrders.Add(order);
+
+                if (appointmentId.HasValue)
+                {
+                    // Both records commit together before the remote order is created.
+                    _db.PatientAppointmentPayments.Add(new PatientAppointmentPayment
+                    {
+                        AppointmentId = appointmentId.Value,
+                        HospitalId = hospitalId,
+                        PatientId = bill.PatientId,
+                        BranchId = bill.BranchId,
+                        BillingId = bill.Id,
+                        Amount = charge,
+                        Currency = "INR",
+                        Mode = order.Mode,
+                        Provider = "Cashfree",
+                        CashfreeCredentialId = credential.Id,
+                        ProviderMerchantAccountId = merchant.ProviderMerchantAccountId,
+                        LocalOrderId = order.LocalOrderId,
+                        HospitalLocalOrderId = order.LocalOrderId,
+                        GatewayOrderId = order.GatewayOrderId,
+                        GatewayIdempotencyKey = Guid.ParseExact(order.LocalOrderId, "N"),
+                        IdempotencyKey = idempotencyKey,
+                        RequestFingerprint = idempotencyKey![5..],
+                        Status = "Creating"
+                    });
+                }
             }
 
             await _db.SaveChangesAsync(ct);
@@ -389,79 +432,153 @@ public sealed class HospitalPaymentOrderService
 
         try
         {
-            // LocalOrderId is a persisted GUID in N format; use the same
-            // order ID and mutation key for reconciliation and retries.
-            var created = await _gateway.CreateOrderWithCredentialAsync(
-                hospitalId, order.Mode, charge, order.LocalOrderId,
-                $"patient_{hospitalId}_{order.PatientId}", phone,
-                Guid.ParseExact(order.LocalOrderId, "N"), order.CashfreeCredentialId, ct);
-
-            if (created.CashfreeCredentialId != order.CashfreeCredentialId ||
-                created.GatewayOrderId != order.GatewayOrderId)
-                throw new InvalidOperationException("Cashfree order identity mismatch.");
-
-            // Read authoritative expiry before initiating a QR; do not release
-            // reservations solely because an expiry timestamp passes.
-            var remoteOrder = await _gateway.FetchOrderAsync(hospitalId, order.Mode,
-                order.GatewayOrderId!, order.CashfreeCredentialId!.Value, ct);
-            if (!remoteOrder.TryGetProperty("order_expiry_time", out var expiryValue) ||
-                expiryValue.ValueKind != System.Text.Json.JsonValueKind.String ||
-                !DateTimeOffset.TryParse(expiryValue.GetString(), CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal, out var remoteExpiry) ||
-                remoteExpiry <= DateTimeOffset.UtcNow)
-                throw new InvalidOperationException("Cashfree order expiry could not be verified.");
-
-            var nextStatus = qr ? "QrInitiating" : "Pending";
-            var changed = await _db.HospitalPaymentOrders
-                .Where(x => x.Id == order.Id && x.HospitalId == hospitalId && x.Status == "Creating")
-                .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(x => x.PaymentSessionId, created.PaymentSessionId)
-                    .SetProperty(x => x.CfOrderId, created.CfOrderId)
-                    .SetProperty(x => x.ExpiresAt, (DateTime?)remoteExpiry.UtcDateTime)
-                    .SetProperty(x => x.Status, nextStatus), ct);
-            if (changed != 1)
-                return new ConflictObjectResult(new { message = "Order state changed. Check payment status." });
-            if (appointmentId.HasValue)
+            DateTimeOffset remoteExpiry;
+            if (!reusedExistingOrder)
             {
-                var appointmentChanged = await _db.PatientAppointmentPayments
-                    .Where(x => x.HospitalLocalOrderId == order.LocalOrderId &&
-                        x.HospitalId == hospitalId && x.AppointmentId == appointmentId &&
-                        x.Status == "Creating" && !x.GatewayPaymentVerified && !x.AllocationCompleted)
+                // LocalOrderId is a persisted GUID in N format; use the same
+                // order ID and mutation key for reconciliation and retries.
+                var created = await _gateway.CreateOrderWithCredentialAsync(
+                    hospitalId, order.Mode, charge, order.LocalOrderId,
+                    $"patient_{hospitalId}_{order.PatientId}", phone,
+                    Guid.ParseExact(order.LocalOrderId, "N"), order.CashfreeCredentialId, ct);
+
+                if (created.CashfreeCredentialId != order.CashfreeCredentialId ||
+                    created.GatewayOrderId != order.GatewayOrderId)
+                    throw new InvalidOperationException("Cashfree order identity mismatch.");
+
+                // Read authoritative expiry before initiating a QR; do not release
+                // reservations solely because an expiry timestamp passes.
+                var remoteOrder = await _gateway.FetchOrderAsync(hospitalId, order.Mode,
+                    order.GatewayOrderId!, order.CashfreeCredentialId!.Value, ct);
+                if (!remoteOrder.TryGetProperty("order_expiry_time", out var expiryValue) ||
+                    expiryValue.ValueKind != System.Text.Json.JsonValueKind.String ||
+                    !DateTimeOffset.TryParse(expiryValue.GetString(), CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal, out remoteExpiry) ||
+                    remoteExpiry <= DateTimeOffset.UtcNow)
+                    throw new InvalidOperationException("Cashfree order expiry could not be verified.");
+
+                var nextStatus = qr ? "QrInitiating" : "Pending";
+                var changed = await _db.HospitalPaymentOrders
+                    .Where(x => x.Id == order.Id && x.HospitalId == hospitalId && x.Status == "Creating")
                     .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(x => x.PaymentSessionId, created.PaymentSessionId)
                         .SetProperty(x => x.CfOrderId, created.CfOrderId)
                         .SetProperty(x => x.ExpiresAt, (DateTime?)remoteExpiry.UtcDateTime)
-                        .SetProperty(x => x.UpdatedAtUtc, (DateTime?)DateTime.UtcNow)
-                        .SetProperty(x => x.Status, "Pending"), ct);
-                if (appointmentChanged != 1)
-                    return new ConflictObjectResult(new { message = "Appointment payment state changed. Check payment status.", order.LocalOrderId });
-            }
+                        .SetProperty(x => x.Status, nextStatus), ct);
+                if (changed != 1)
+                    return new ConflictObjectResult(new { message = "Order state changed. Check payment status." });
+                if (appointmentId.HasValue)
+                {
+                    var appointmentChanged = await _db.PatientAppointmentPayments
+                        .Where(x => x.HospitalLocalOrderId == order.LocalOrderId &&
+                            x.HospitalId == hospitalId && x.AppointmentId == appointmentId &&
+                            x.Status == "Creating" && !x.GatewayPaymentVerified && !x.AllocationCompleted)
+                        .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(x => x.CfOrderId, created.CfOrderId)
+                            .SetProperty(x => x.ExpiresAt, (DateTime?)remoteExpiry.UtcDateTime)
+                            .SetProperty(x => x.UpdatedAtUtc, (DateTime?)DateTime.UtcNow)
+                            .SetProperty(x => x.Status, "Pending"), ct);
+                    if (appointmentChanged != 1)
+                        return new ConflictObjectResult(new { message = "Appointment payment state changed. Check payment status.", order.LocalOrderId });
+                }
 
-            order.Status = nextStatus;
-            order.PaymentSessionId = created.PaymentSessionId;
-            order.CfOrderId = created.CfOrderId;
+                order.Status = nextStatus;
+                order.PaymentSessionId = created.PaymentSessionId;
+                order.CfOrderId = created.CfOrderId;
+            }
+            else
+            {
+                var remoteOrder = await _gateway.FetchOrderAsync(hospitalId, order.Mode,
+                    order.GatewayOrderId!, order.CashfreeCredentialId!.Value, ct);
+                var remoteOrderStatus = remoteOrder.TryGetProperty("order_status", out var statusElement) &&
+                    statusElement.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? statusElement.GetString()
+                    : null;
+                if (!string.Equals(remoteOrderStatus, "ACTIVE", StringComparison.OrdinalIgnoreCase))
+                {
+                    _db.Entry(order).State = EntityState.Detached;
+                    if (previousOrderStatus != null)
+                    {
+                        var restoredStatus = string.Equals(remoteOrderStatus, "EXPIRED", StringComparison.OrdinalIgnoreCase)
+                            ? "Expired"
+                            : previousOrderStatus;
+                        await RestoreReusedOrderStatusAsync(
+                            hospitalId, order.Id, expectedGatewayPaymentId, restoredStatus, ct);
+                    }
+
+                    var conflictMessage = string.Equals(remoteOrderStatus, "PAID", StringComparison.OrdinalIgnoreCase)
+                        ? "Cashfree already recorded a payment for this order. Refresh payment status to confirm it."
+                        : $"Existing Cashfree order status is {remoteOrderStatus ?? "unavailable"}. Check payment status or cancel the unpaid request before retrying.";
+                    return new ConflictObjectResult(new
+                    {
+                        message = conflictMessage,
+                        order.LocalOrderId,
+                        gatewayOrderStatus = remoteOrderStatus
+                    });
+                }
+
+                if (!remoteOrder.TryGetProperty("order_expiry_time", out var expiryValue) ||
+                    expiryValue.ValueKind != System.Text.Json.JsonValueKind.String ||
+                    !DateTimeOffset.TryParse(expiryValue.GetString(), CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal, out remoteExpiry) ||
+                    remoteExpiry <= DateTimeOffset.UtcNow)
+                    throw new InvalidOperationException("Cashfree order expiry could not be verified.");
+            }
             _db.Entry(order).State = EntityState.Detached;
 
             if (qr)
             {
-                // Separate deterministic mutation key from Create Order's key.
-                // It is derived from the durable local order identity.
+                // Separate deterministic mutation key from Create Order's key, scoped by
+                // the client attempt and prior gateway payment attempt so recovery can
+                // safely request a fresh dynamic QR without HTTP 422 idempotency conflicts.
+                var attemptSeed = string.IsNullOrWhiteSpace(idempotencyKey)
+                    ? $"hospital-qr:{order.LocalOrderId}:{expectedGatewayPaymentId ?? "initial"}"
+                    : $"hospital-qr:{order.LocalOrderId}:{idempotencyKey}:{expectedGatewayPaymentId ?? "initial"}";
                 var keyBytes = System.Security.Cryptography.SHA256.HashData(
-                    System.Text.Encoding.UTF8.GetBytes("hospital-qr:" + order.LocalOrderId));
+                    System.Text.Encoding.UTF8.GetBytes(attemptSeed));
                 var qrAttemptKey = new Guid(keyBytes.AsSpan(0, 16));
-                var qrExpiry = DateTimeOffset.UtcNow.AddMinutes(15);
+                // Cashfree PG 2023-08-01 requires UPI QR transaction_expiry_time between 1 and 3 minutes.
+                var minQrExpiry = DateTimeOffset.UtcNow.AddMinutes(1);
+                var qrExpiry = DateTimeOffset.UtcNow.AddMinutes(2);
                 if (qrExpiry > remoteExpiry) qrExpiry = remoteExpiry;
-                var result = await _gateway.CreateDynamicQrAsync(hospitalId, order.Mode,
-                    order.GatewayOrderId!, charge, order.CashfreeCredentialId.Value,
-                    qrAttemptKey, qrExpiry, desktopBrowser!, desktopOs!, ct);
+                if (qrExpiry <= minQrExpiry)
+                    throw new InvalidOperationException("Cashfree order expiry is too soon to generate a dynamic UPI QR.");
+
+                HospitalCashfreeGatewayService.DynamicQrResult result;
+                try
+                {
+                    result = await _gateway.CreateDynamicQrAsync(hospitalId, order.Mode,
+                        order.GatewayOrderId!, charge, order.CashfreeCredentialId.Value,
+                        qrAttemptKey, qrExpiry, desktopBrowser!, desktopOs!, ct);
+                }
+                catch (InvalidOperationException ex) when (
+                    ex.Message.StartsWith("Existing payment attempt", StringComparison.Ordinal) ||
+                    ex.Message.StartsWith("Cashfree order is not eligible", StringComparison.Ordinal) ||
+                    ex.Message.StartsWith("QR expiry exceeds", StringComparison.Ordinal))
+                {
+                    if (previousOrderStatus != null)
+                    {
+                        await RestoreReusedOrderStatusAsync(
+                            hospitalId, order.Id, expectedGatewayPaymentId, previousOrderStatus, ct);
+                    }
+
+                    return new ConflictObjectResult(new
+                    {
+                        message = "An active or completed UPI QR attempt already exists for this order. Refresh payment status or wait for the current QR to expire before generating a new one.",
+                        order.LocalOrderId,
+                        status = previousOrderStatus ?? order.Status
+                    });
+                }
 
                 // The payment ID identifies an attempt, not a captured payment.
                 // Do not mark the invoice paid here. A webhook may win this race.
                 var saved = await _db.HospitalPaymentOrders
                     .Where(x => x.Id == order.Id && x.HospitalId == hospitalId &&
                         x.Status == "QrInitiating" &&
-                        (x.GatewayPaymentId == null || x.GatewayPaymentId == result.GatewayPaymentId))
+                        (x.GatewayPaymentId == expectedGatewayPaymentId || x.GatewayPaymentId == result.GatewayPaymentId))
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(x => x.GatewayPaymentId, result.GatewayPaymentId)
+                        .SetProperty(x => x.ExpiresAt, (DateTime?)remoteExpiry.UtcDateTime)
                         .SetProperty(x => x.Status, "QrIssued"), ct);
                 if (saved != 1)
                     return new ConflictObjectResult(new { message = "QR order state changed. Check payment status.", order.LocalOrderId });
@@ -480,7 +597,7 @@ public sealed class HospitalPaymentOrderService
                     data = result.Data,
                     requestedQrExpiryUtc = result.RequestedExpiryUtc,
                     orderExpiresAtUtc = remoteExpiry.UtcDateTime,
-                    reused = false
+                    reused = reusedExistingOrder
                 });
             }
 
@@ -610,6 +727,66 @@ public sealed class HospitalPaymentOrderService
             isSandbox = previous.Mode == PaymentModePolicy.TestMode,
             reused = true
         });
+    }
+
+    /// <summary>
+    /// Finds a single active unpaid order on the invoice that matches the current
+    /// merchant, credential, currency, and requested amount so it can be safely
+    /// reused without creating a duplicate reservation. When initiating a QR, unpaid
+    /// Pending, QrInitiating, QrIssued, Expired, and Failed orders are eligible
+    /// because CreateDynamicQrAsync verifies Cashfree payments before issuing a QR.
+    /// Caller must hold the invoice Serializable transaction lock.
+    /// </summary>
+    private async Task<HospitalPaymentOrder?> FindCompatiblePendingOrderAsync(
+        int hospitalId,
+        Billing bill,
+        string mode,
+        int credentialId,
+        decimal? requestedAmount,
+        bool qr,
+        CancellationToken ct)
+    {
+        var minExpiry = DateTime.UtcNow.AddMinutes(1);
+        var candidates = qr
+            ? await _db.HospitalPaymentOrders
+                .FromSqlInterpolated($"SELECT * FROM [HospitalPaymentOrders] WITH (UPDLOCK, HOLDLOCK) WHERE [HospitalId] = {hospitalId} AND [BillingId] = {bill.Id} AND [Status] IN (N'Pending', N'QrInitiating', N'QrIssued', N'Expired', N'Failed')")
+                .ToListAsync(ct)
+            : await _db.HospitalPaymentOrders
+                .FromSqlInterpolated($"SELECT * FROM [HospitalPaymentOrders] WITH (UPDLOCK, HOLDLOCK) WHERE [HospitalId] = {hospitalId} AND [BillingId] = {bill.Id} AND [Status] = N'Pending'")
+                .ToListAsync(ct);
+
+        HospitalPaymentOrder? match = null;
+        foreach (var candidate in candidates)
+        {
+            if (candidate.PatientId != bill.PatientId ||
+                candidate.BranchId != bill.BranchId ||
+                candidate.Currency != "INR" ||
+                candidate.Mode != mode ||
+                candidate.CashfreeCredentialId != credentialId ||
+                string.IsNullOrWhiteSpace(candidate.GatewayOrderId) ||
+                string.IsNullOrWhiteSpace(candidate.PaymentSessionId) ||
+                (!qr && !string.IsNullOrWhiteSpace(candidate.GatewayPaymentId)) ||
+                (candidate.ExpiresAt.HasValue && candidate.ExpiresAt.Value <= minExpiry) ||
+                (candidate.IdempotencyKey != null &&
+                 ((!qr && candidate.IdempotencyKey.StartsWith("qr:", StringComparison.OrdinalIgnoreCase)) ||
+                  candidate.IdempotencyKey.StartsWith("appt:", StringComparison.OrdinalIgnoreCase))))
+                continue;
+
+            if (requestedAmount.HasValue && candidate.Amount != requestedAmount.Value)
+                continue;
+
+            if (await _db.HospitalPaymentLinks.AsNoTracking().AnyAsync(x => x.HospitalPaymentOrderId == candidate.Id, ct) ||
+                await _db.HospitalPaymentTransactions.AsNoTracking().AnyAsync(x => x.HospitalPaymentOrderId == candidate.Id, ct) ||
+                await _db.PatientAppointmentPayments.AsNoTracking().AnyAsync(x => x.HospitalLocalOrderId == candidate.LocalOrderId, ct))
+                continue;
+
+            if (match != null)
+                return null; // Ambiguous multiple pending orders; require explicit review/cancellation.
+
+            match = candidate;
+        }
+
+        return match;
     }
 
     private bool IsFinancialEnvironmentAllowed(string? mode)
@@ -799,7 +976,7 @@ public sealed class HospitalPaymentOrderService
                 x.Status is "Creating" or "Pending" or "QrInitiating" or "QrIssued" or "Expired" or "Failed";
             var canCancel = !isLinked && x.CashfreeCredentialId is > 0 &&
                 !string.IsNullOrWhiteSpace(x.GatewayOrderId) && envAllowed &&
-                x.Status is "Pending" or "QrIssued" or "Expired" or "Failed";
+                IsCancellableOrder(x);
 
             return new
             {
@@ -867,7 +1044,7 @@ public sealed class HospitalPaymentOrderService
         if (orderSnapshot.Status == "Cancelled")
             return new OkObjectResult(new { orderSnapshot.LocalOrderId, status = "Cancelled", reservationReleased = true });
 
-        if (orderSnapshot.Status is not ("Pending" or "QrIssued" or "Expired" or "Failed"))
+        if (!IsCancellableOrder(orderSnapshot))
             return new ConflictObjectResult(new { message = "Order cannot be cancelled in its current state. Check payment status first." });
 
         try
@@ -929,7 +1106,7 @@ public sealed class HospitalPaymentOrderService
             return new OkObjectResult(new { current.LocalOrderId, status = "Cancelled", reservationReleased = true });
         }
 
-        if (current.Status is not ("Pending" or "QrIssued" or "Expired" or "Failed") ||
+        if (!IsCancellableOrder(current) ||
             await _db.HospitalPaymentTransactions.AsNoTracking().AnyAsync(x => x.HospitalPaymentOrderId == current.Id, ct))
             return new ConflictObjectResult(new { message = "Order state changed during cancellation. Reservation retained." });
 
@@ -958,4 +1135,20 @@ public sealed class HospitalPaymentOrderService
             reservationReleased = true
         });
     }
+
+    private Task<int> RestoreReusedOrderStatusAsync(
+        int hospitalId,
+        long orderId,
+        string? expectedGatewayPaymentId,
+        string restoredStatus,
+        CancellationToken ct) =>
+        _db.HospitalPaymentOrders
+            .Where(x => x.Id == orderId && x.HospitalId == hospitalId &&
+                x.Status == "QrInitiating" &&
+                x.GatewayPaymentId == expectedGatewayPaymentId)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(x => x.Status, restoredStatus), ct);
+
+    private static bool IsCancellableOrder(HospitalPaymentOrder order) =>
+        order.Status is "Pending" or "QrInitiating" or "QrIssued" or "Expired" or "Failed";
 }

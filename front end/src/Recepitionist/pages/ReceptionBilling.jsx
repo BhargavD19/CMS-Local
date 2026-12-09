@@ -3697,11 +3697,26 @@ function ReceptionBilling() {
   return (
     <section className="rc-page rc-billing-page">
       {paymentCheckoutInvoice && <InvoicePaymentCheckout key={String(getBillingPaymentBillId(paymentCheckoutInvoice))} invoice={paymentCheckoutInvoice} canPay={canCreateBill} onClose={() => setPaymentCheckoutInvoice(null)} onUpdated={async fresh => {
-        const next = { ...paymentCheckoutInvoice, ...fresh };
+        const mergedStatus = fresh?.paymentStatus || fresh?.PaymentStatus || fresh?.status || fresh?.Status || paymentCheckoutInvoice?.status || paymentCheckoutInvoice?.paymentStatus || 'Pending';
+        const fallbackType = String(fresh?.billingType || paymentCheckoutInvoice?.billingType || 'op').toLowerCase();
+        const next = {
+          ...paymentCheckoutInvoice,
+          ...fresh,
+          __sourcePath: paymentCheckoutInvoice?.__sourcePath || fresh?.__sourcePath || `billing/${fallbackType}`,
+          status: mergedStatus,
+          Status: mergedStatus,
+          paymentStatus: mergedStatus,
+          PaymentStatus: mergedStatus,
+          billingStatus: mergedStatus,
+          BillingStatus: mergedStatus,
+        };
         const saved = storeRecentServiceBill(next);
         setRecentServiceBills(current => mergeRecentServiceBills(current, saved, [next]));
         setInvoice(next); storeLatestInvoice(next);
         setPaymentHistoryByBill(current => { const updated = { ...current }; delete updated[String(getBillingPaymentBillId(next))]; return updated; });
+        if (String(mergedStatus).toLowerCase() === 'paid') {
+          toast.success(`${next.invoiceNumber || next.invoiceNo || next.billNumber || 'Invoice'} payment completed.`);
+        }
       }} />}
       <div className="billing-bg-overlay" />
       <div className="billing-heartrate-wave compact-wave">
