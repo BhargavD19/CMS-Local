@@ -40,6 +40,14 @@ import { getCachedLabMasterTests, normalizeLabTests } from "../../utils/labMaste
 import { clearPendingDiagnosticRequest, getPendingDiagnosticRequest } from "../../utils/diagnosticRequests";
 import { RECEPTION_RECENT_SERVICE_BILLS_KEY as RECENT_SERVICE_BILLS_STORAGE_KEY } from "../../utils/billingRevenue";
 import { API_ENDPOINTS, BILLING_API_PATHS, getBillingApiPath } from "../../config/api";
+import {
+  getBillingTotals,
+  getDiscountAmount,
+  getServiceLineBreakdowns,
+  getTaxableFromGstTotal,
+  hydrateSavedServiceTotals,
+  normalizeDiscountPercent,
+} from "./serviceBillingTotals";
 
 const escapeHtml = (value) =>
   String(value ?? "")
@@ -74,7 +82,6 @@ const formatAmountInput = (value, { emptyValue = "0.00" } = {}) => {
 const formatCurrency = (value) => formatIndianCurrency(value);
 const amountFormat = (value) => (Number(value) || 0).toFixed(2);
 const LAST_INVOICE_STORAGE_KEY = "receptionLatestInvoice";
-const HALF_GST_RATE = 0.09;
 
 const getTodayKey = () => {
   const today = new Date();
@@ -217,9 +224,6 @@ const getSavedBillAmount = (bill = {}, fallback = 0) =>
     ],
     fallback
   );
-
-const getTaxableFromGstTotal = (amount = 0) =>
-  Math.round((Math.max(0, Number(amount) || 0) / (1 + HALF_GST_RATE * 2)) * 100) / 100;
 
 const getItemLabel = (item = {}) =>
   String(
@@ -415,12 +419,28 @@ const normalizeServiceBillRows = (bill = {}, billType = "diagnostic") =>
       const unitAmount = readAmount(row, ["unitPrice", "UnitPrice", "price", "Price", "rate", "Rate", "mrp", "MRP"], 0);
       const lineAmount = readAmount(row, ["amount", "Amount", "total", "Total", "totalAmount", "TotalAmount", "netAmount", "NetAmount", "lineTotal", "LineTotal"], 0);
       const unitPrice = unitAmount || (lineAmount > 0 ? lineAmount / quantity : 0);
+      const hasExplicitTax =
+        row.taxableAmount !== undefined ||
+        row.TaxableAmount !== undefined ||
+        row.cgstAmount !== undefined ||
+        row.CGSTAmount !== undefined;
       return {
         id: firstValue(row.id, row.Id, row.testId, row.TestId, row.itemId, row.ItemId, `${billType}-${index}`),
         diagnosis: firstValue(row.diagnosis, row.Diagnosis, row.category, row.Category, row.department, row.Department, ""),
         item: getServiceLineItemName(row, billType),
         unitPrice,
         quantity: billType === "pharmacy" ? quantity : 1,
+        ...(hasExplicitTax
+          ? {
+              taxableAmount: readAmount(row, ["taxableAmount", "TaxableAmount"], unitPrice * (billType === "pharmacy" ? quantity : 1)),
+              cgstAmount: readAmount(row, ["cgstAmount", "CGSTAmount"], 0),
+              sgstAmount: readAmount(row, ["sgstAmount", "SGSTAmount"], 0),
+              gstAmount: readAmount(row, ["gstAmount", "GSTAmount"], 0),
+              gstPercentage: readAmount(row, ["gstPercentage", "GstPercentage"], 0),
+              taxInclusive: Boolean(row.taxInclusive ?? row.TaxInclusive),
+              lineTotal: readAmount(row, ["lineTotal", "LineTotal"], unitPrice * (billType === "pharmacy" ? quantity : 1)),
+            }
+          : {}),
       };
     })
     .filter((row) => String(row.item || "").trim() && Number(row.unitPrice || 0) > 0);
@@ -503,12 +523,6 @@ const getPriceListItemName = (item = {}) =>
 const getPriceListItemKey = (item = {}, index = 0) =>
   String(firstValue(item.id, item.testId, item.labTestId, item.testCode, item.TestCode, getPriceListItemName(item), index) || index);
 
-const normalizeDiscountPercent = (value) =>
-  Math.min(100, Math.max(0, Number(value) || 0));
-
-const getDiscountAmount = (amount, discountPercent) =>
-  Math.round(((Math.max(0, Number(amount) || 0) * normalizeDiscountPercent(discountPercent)) / 100) * 100) / 100;
-
 const readDiscountPercent = (bill = {}, baseAmount = 0) => {
   for (const key of ["discountPercentage", "DiscountPercentage", "discountPercent", "DiscountPercent"]) {
     if (bill?.[key] !== undefined && bill?.[key] !== null && bill?.[key] !== "") {
@@ -584,28 +598,6 @@ const readServiceBillTestNames = (bill = {}, billType = "diagnostic") => {
     .filter((name) => !/^(diagnostic|pharmacy) charges$/i.test(name));
   return Array.from(new Set([...directNames, ...itemNames])).filter(Boolean);
 };
-const getBillingTotals = (rows = [], discountPercent = 0) => {
-  const subtotal = rows.reduce(
-    (sum, row) => sum + (Number(row.unitPrice) || 0) * (Number(row.quantity) || 0),
-    0
-  );
-  const cgst = subtotal * HALF_GST_RATE;
-  const sgst = subtotal * HALF_GST_RATE;
-  const grossTotal = subtotal + cgst + sgst;
-  const discountPercentage = normalizeDiscountPercent(discountPercent);
-  const discountAmount = getDiscountAmount(grossTotal, discountPercentage);
-  return {
-    subtotal,
-    cgst,
-    sgst,
-    gst: cgst + sgst,
-    grossTotal,
-    discountPercentage,
-    discountAmount,
-    total: Math.max(0, grossTotal - discountAmount),
-  };
-};
-
 const printServiceInvoice = ({
   type,
   invoiceNo: providedInvoiceNo,
@@ -746,7 +738,11 @@ const printServiceInvoice = ({
                 <span>Mode</span><b>${escapeHtml(paymentMode || "-")}</b>
                 <span>Generated By</span><b>${escapeHtml(receptionistName || "-")}</b>
                 <span>Created Date</span><b>${escapeHtml(invoiceDate)}</b>
-                <span>GST</span><b>CGST 9% + SGST 9%</b>
+                <span>GST</span><b>${escapeHtml(
+                  Number(totals?.gstPercentage) === 0
+                    ? "Exempt / 0%"
+                    : `CGST ${Number(totals?.cgstPercentage ?? 9)}% + SGST ${Number(totals?.sgstPercentage ?? 9)}%`
+                )}</b>
               </div>
             </div>
           </section>
@@ -763,32 +759,65 @@ const printServiceInvoice = ({
               </tr>
             </thead>
             <tbody>
-              ${rows
-                .map((row, index) => {
-                  const amount = (Number(row.unitPrice) || 0) * (Number(row.quantity) || 0);
-                  const cgst = amount * HALF_GST_RATE;
-                  const sgst = amount * HALF_GST_RATE;
-                  const detail = row.diagnosis && type !== "pharmacy" ? `<small>Diagnosis: ${escapeHtml(row.diagnosis)}</small>` : "";
-                  return `
-                    <tr>
-                      <td class="num">${index + 1}</td>
-                      <td><span class="item-detail"><strong>${escapeHtml(row.item)}</strong>${detail}</span></td>
-                      ${type === "pharmacy" ? `<td class="num">${Number(row.quantity) || 1}</td>` : ""}
-                      <td class="money">${amountFormat(amount)}</td>
-                      <td class="money">${amountFormat(cgst)}</td>
-                      <td class="money">${amountFormat(sgst)}</td>
-                      <td class="money">${amountFormat(amount + cgst + sgst)}</td>
-                    </tr>
-                  `;
-                })
-                .join("")}
+              ${(() => {
+                const gstPercentValue = Number(totals?.gstPercentage ?? 18);
+                const hasExplicitRowTaxes =
+                  rows.length > 0 &&
+                  rows.every(
+                    (row) =>
+                      row.taxableAmount !== undefined &&
+                      row.cgstAmount !== undefined &&
+                      row.sgstAmount !== undefined
+                  );
+                const lineBreakdowns = hasExplicitRowTaxes
+                  ? rows.map((row) => ({
+                      taxableAmount: Number(row.taxableAmount || 0),
+                      cgst: Number(row.cgstAmount || 0),
+                      sgst: Number(row.sgstAmount || 0),
+                      netAmount: Number(
+                        row.lineTotal ??
+                          Number(row.taxableAmount || 0) +
+                            Number(row.cgstAmount || 0) +
+                            Number(row.sgstAmount || 0)
+                      ),
+                    }))
+                  : getServiceLineBreakdowns(rows, {
+                      taxInclusive: Boolean(totals?.taxInclusive ?? type === "diagnostic"),
+                      gstRate: (Number.isFinite(gstPercentValue) ? gstPercentValue : 18) / 100,
+                    });
+                return rows
+                  .map((row, index) => {
+                    const breakdown = lineBreakdowns[index] || {
+                      taxableAmount: 0,
+                      cgst: 0,
+                      sgst: 0,
+                      netAmount: 0,
+                    };
+                    const detail =
+                      row.diagnosis && type !== "pharmacy"
+                        ? `<small>Diagnosis: ${escapeHtml(row.diagnosis)}</small>`
+                        : "";
+                    return `
+                      <tr>
+                        <td class="num">${index + 1}</td>
+                        <td><span class="item-detail"><strong>${escapeHtml(row.item)}</strong>${detail}</span></td>
+                        ${type === "pharmacy" ? `<td class="num">${Number(row.quantity) || 1}</td>` : ""}
+                        <td class="money">${amountFormat(breakdown.taxableAmount)}</td>
+                        <td class="money">${amountFormat(breakdown.cgst)}</td>
+                        <td class="money">${amountFormat(breakdown.sgst)}</td>
+                        <td class="money">${amountFormat(breakdown.netAmount)}</td>
+                      </tr>
+                    `;
+                  })
+                  .join("");
+              })()}
             </tbody>
             <tfoot>
               <tr>
                 <td colspan="${type === "pharmacy" ? 3 : 2}">Sub Total</td>
                 <td class="money">${amountFormat(totals.subtotal)}</td>
-                <td class="money">${amountFormat(totals.cgst)}</td>
-                <td class="money">${amountFormat(totals.sgst)}</td>
+                <td class="money">${amountFormat(totals.grossCgst ?? totals.cgst)}</td>
+                <td class="money">${amountFormat(totals.grossSgst ?? totals.sgst)}</td>
                 <td class="money">${amountFormat(totals.grossTotal ?? totals.total)}</td>
               </tr>
               <tr>
@@ -2149,7 +2178,12 @@ function ReceptionBilling() {
     ...row,
     quantity: billingMode === "pharmacy" ? Number(row.quantity) || 1 : 1,
   }));
-  const serviceDisplayTotals = getBillingTotals(serviceDisplayRows, form.discount);
+  const serviceDisplayTotals = getBillingTotals(serviceDisplayRows, form.discount, {
+    taxInclusive: billingMode === "diagnostic",
+  });
+  const serviceDisplayBreakdowns = getServiceLineBreakdowns(serviceDisplayRows, {
+    taxInclusive: billingMode === "diagnostic",
+  });
   const visibleRecentServiceBills = useMemo(
     () => {
       const patientQuery = billPatientSearch.trim().toLowerCase();
@@ -2188,7 +2222,9 @@ function ReceptionBilling() {
 
   const buildServiceInvoiceDetails = () => {
     const rows = getValidServiceRows();
-    const totals = getBillingTotals(rows, form.discount);
+    const totals = getBillingTotals(rows, form.discount, {
+      taxInclusive: billingMode === "diagnostic",
+    });
     const hasAppointment = Boolean(selectedAppointment);
     const invoiceNo = `${billingMode === "pharmacy" ? "PH" : "DT"}-${String(Date.now()).slice(-8)}`;
     const createdAt = new Date().toISOString();
@@ -2397,15 +2433,16 @@ function ReceptionBilling() {
   const buildServiceBillingPayload = (details) => {
     const isPharmacy = details.type === "pharmacy";
     const subtotal = Number(details.totals.subtotal || 0);
+    const grossTotal = Number(details.totals.grossTotal ?? details.totals.total ?? subtotal);
     const discountPercentage = normalizeDiscountPercent(form.discount);
-    const discount = getDiscountAmount(Number(details.totals.grossTotal ?? details.totals.total ?? subtotal), discountPercentage);
+    const discount = getDiscountAmount(grossTotal, discountPercentage);
     const appointmentId = Number(details.appointmentId || 0);
     const patientId = Number(details.patientId || selectedAppointment?.patientId || selectedAppointment?.PatientId || 0);
     const branchId = Number(details.branchId || receptionistScope.branchId || 0);
     const totalAmount = Number(details.totals.total || 0);
     const paymentMode = String(details.paymentMode || "Cash");
     const initialPaymentStatus = "Pending";
-    const labCharge = isPharmacy ? 0 : subtotal;
+    const labCharge = isPharmacy ? 0 : grossTotal;
     const medicineCharge = isPharmacy ? subtotal : 0;
     const lineItems = buildServiceLineItems(details.rows, details.type);
     const testNames = lineItems.map((item) => item.item).filter(Boolean).join(", ");
@@ -2427,6 +2464,10 @@ function ReceptionBilling() {
       LabCharge: labCharge,
       medicineCharge,
       MedicineCharge: medicineCharge,
+      subTotal: subtotal,
+      SubTotal: subtotal,
+      taxableAmount: Number(details.totals.taxableAmount ?? subtotal),
+      TaxableAmount: Number(details.totals.taxableAmount ?? subtotal),
       lineItems,
       LineItems: lineItems,
       serviceItems: lineItems,
@@ -2451,8 +2492,16 @@ function ReceptionBilling() {
       Discount: discount,
       discountPercentage,
       DiscountPercentage: discountPercentage,
-      gstPercentage: 18,
-      GstPercentage: 18,
+      gstPercentage: Number(details.totals.gstPercentage ?? 18),
+      GstPercentage: Number(details.totals.gstPercentage ?? 18),
+      gstAmount: Number(details.totals.gst || 0),
+      GstAmount: Number(details.totals.gst || 0),
+      cgstAmount: Number(details.totals.cgst || 0),
+      CgstAmount: Number(details.totals.cgst || 0),
+      sgstAmount: Number(details.totals.sgst || 0),
+      SgstAmount: Number(details.totals.sgst || 0),
+      taxInclusive: Boolean(details.totals.taxInclusive),
+      TaxInclusive: Boolean(details.totals.taxInclusive),
       totalAmount,
       TotalAmount: totalAmount,
       paymentMode,
@@ -2533,6 +2582,10 @@ function ReceptionBilling() {
           total: backendTotal,
           grossTotal: readAmount(savedInvoice, ["grossTotal", "GrossTotal"], backendTotal),
         };
+      } else if (details.type === "diagnostic") {
+        const backendRows = normalizeServiceBillRows(savedInvoice, "diagnostic");
+        if (backendRows.length) details.rows = backendRows;
+        details.totals = hydrateSavedServiceTotals(savedInvoice, details.totals);
       }
 
       const invoiceShape = {
@@ -2578,7 +2631,13 @@ function ReceptionBilling() {
         discountAmount: details.totals.discountAmount,
         grossTotal: details.totals.grossTotal,
         totalAmount: details.totals.total,
-        paidAmount: details.totals.total,
+        paidAmount: readAmount(
+          savedInvoice,
+          ["paidAmount", "PaidAmount"],
+          String(savedInvoice.status || savedInvoice.Status || "").toLowerCase() === "paid"
+            ? details.totals.total
+            : 0
+        ),
         paymentStatus: payload.paymentStatus,
         PaymentStatus: payload.PaymentStatus,
         paidDate: payload.paidDate,
@@ -2994,6 +3053,12 @@ function ReceptionBilling() {
     }
 
     let normalizedRows = normalizeServiceBillRows(bill, billType === "pharmacy" ? "pharmacy" : "diagnostic");
+    const billTaxPct =
+      bill.gstPercentage !== undefined || bill.GstPercentage !== undefined
+        ? readAmount(bill, ["gstPercentage", "GstPercentage"], 0)
+        : bill.gstAmount !== undefined && readAmount(bill, ["gstAmount", "GSTAmount"], 0) === 0
+        ? 0
+        : 18;
     if (!normalizedRows.length) {
       const fallbackAmount =
         savedBillAmount ||
@@ -3005,29 +3070,44 @@ function ReceptionBilling() {
           id: `${billType}-fallback-${getInvoiceId(bill) || Date.now()}`,
           diagnosis: billType === "pharmacy" ? "Pharmacy" : "Lab",
           item: billType === "pharmacy" ? "Pharmacy Charges" : (readServiceBillTestNames(bill, billType)[0] || "Diagnostic Charges"),
-          unitPrice: getTaxableFromGstTotal(fallbackAmount),
+          unitPrice:
+            billType === "pharmacy" && billTaxPct > 0
+              ? getTaxableFromGstTotal(fallbackAmount, billTaxPct / 100)
+              : fallbackAmount,
           quantity: 1,
         }];
       }
     }
     normalizedRows = recoverDiagnosticRowsForBill(bill, normalizedRows);
+    const isInclusiveDiagnostic =
+      billType !== "pharmacy" &&
+      billTaxPct > 0 &&
+      (bill.taxInclusive === true ||
+        bill.TaxInclusive === true ||
+        Math.abs(
+          savedBillAmount +
+            readAmount(bill, ["discountAmount", "DiscountAmount"], 0) -
+            readAmount(bill, AMOUNT_KEYS.lab, savedBillAmount)
+        ) <= 0.05);
     const rowTotals = getBillingTotals(
       normalizedRows.map((row) => ({
         ...row,
         quantity: billType === "pharmacy" ? row.quantity : 1,
       })),
-      readDiscountPercent(bill, readAmount(bill, ["grossTotal", "GrossTotal", "subtotal", "Subtotal", "totalAmount", "TotalAmount"], 0))
+      readDiscountPercent(
+        bill,
+        readAmount(bill, ["grossTotal", "GrossTotal", "labCharge", "LabCharge", "totalAmount", "TotalAmount", "subtotal", "Subtotal"], 0)
+      ),
+      {
+        taxInclusive: isInclusiveDiagnostic,
+        gstRate: billTaxPct / 100,
+      }
     );
     const storedTotals = bill.totals && typeof bill.totals === "object" ? bill.totals : {};
-    const grossTotal = savedBillAmount > 0 && normalizedRows.length === 1 ? savedBillAmount : Number(storedTotals.grossTotal ?? rowTotals.grossTotal);
-    const finalTotal = savedBillAmount || Number(storedTotals.total ?? rowTotals.total);
-    const totals = {
+    const totals = hydrateSavedServiceTotals(bill, {
       ...rowTotals,
       ...storedTotals,
-      grossTotal,
-      total: finalTotal,
-      discountAmount: Math.max(0, Number(storedTotals.discountAmount ?? rowTotals.discountAmount ?? 0)),
-    };
+    });
 
     printServiceInvoice({
       paymentInstructions: invoicePaymentInstructions,
@@ -3099,7 +3179,7 @@ function ReceptionBilling() {
       discount: formatAmountInput(
         readDiscountPercent(
           bill,
-          readAmount(bill, ["grossTotal", "GrossTotal", "subtotal", "Subtotal", "totalAmount", "TotalAmount"], 0)
+          readAmount(bill, ["grossTotal", "GrossTotal", "labCharge", "LabCharge", "totalAmount", "TotalAmount", "subtotal", "Subtotal"], 0)
         ),
         { emptyValue: "0" }
       ),
@@ -4277,18 +4357,22 @@ function ReceptionBilling() {
                   <div className={`rc-service-grid rc-service-grid-head ${billingMode === "diagnostic" ? "is-diagnostic" : ""}`}>
                     <span>{billingMode === "pharmacy" ? "Selected Medicine" : "Selected Test"}</span>
                     {billingMode === "pharmacy" ? <span>Qty</span> : null}
-                    <span>Amount</span>
+                    <span>{billingMode === "diagnostic" ? "Amount (Incl. GST)" : "Amount"}</span>
                     <span>CGST</span>
                     <span>SGST</span>
                     <span>Net Amount</span>
                     <span />
                   </div>
-                  {activeServiceRows.map((row) => {
+                  {activeServiceRows.map((row, rowIndex) => {
                     const rowQuantity = billingMode === "pharmacy" ? Number(row.quantity) || 1 : 1;
-                    const lineAmount = (Number(row.unitPrice) || 0) * rowQuantity;
-                    const lineCgst = lineAmount * HALF_GST_RATE;
-                    const lineSgst = lineAmount * HALF_GST_RATE;
-                    const lineTotal = lineAmount + lineCgst + lineSgst;
+                    const lineBreakdown = serviceDisplayBreakdowns[rowIndex] || {
+                      cgst: 0,
+                      sgst: 0,
+                      netAmount: (Number(row.unitPrice) || 0) * rowQuantity,
+                    };
+                    const lineCgst = lineBreakdown.cgst;
+                    const lineSgst = lineBreakdown.sgst;
+                    const lineTotal = lineBreakdown.netAmount;
                     return (
                       <div className={`rc-service-grid ${billingMode === "diagnostic" ? "is-diagnostic" : ""}`} key={row.id}>
                         <strong className="rc-service-item-name">
@@ -4338,7 +4422,18 @@ function ReceptionBilling() {
                   <div className={`rc-service-grid rc-service-total-row ${billingMode === "diagnostic" ? "is-diagnostic" : ""}`}>
                     <strong className="rc-service-total-label">Total</strong>
                     {billingMode === "pharmacy" ? <span /> : null}
-                    <strong>{formatCurrency(serviceDisplayTotals.subtotal)}</strong>
+                    <strong>
+                      {formatCurrency(
+                        billingMode === "diagnostic"
+                          ? serviceDisplayTotals.taxableAmount ?? serviceDisplayTotals.subtotal
+                          : serviceDisplayTotals.subtotal
+                      )}
+                      {billingMode === "diagnostic" ? (
+                        <small style={{ display: "block", fontSize: "11px", fontWeight: 500, color: "#64748b" }}>
+                          Taxable Value
+                        </small>
+                      ) : null}
+                    </strong>
                     <strong>{formatCurrency(serviceDisplayTotals.cgst)}</strong>
                     <strong>{formatCurrency(serviceDisplayTotals.sgst)}</strong>
                     <strong>{formatCurrency(serviceDisplayTotals.total)}</strong>

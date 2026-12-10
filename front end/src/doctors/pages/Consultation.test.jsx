@@ -2,6 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import Consultation from './Consultation';
+import { clearRoleModulePermissions, hasModulePermission, seedRolePermissionsFromLogin } from '../../utils/rolePermissions';
 
 const makeToken = (claims) => {
   const encode = (obj) => btoa(JSON.stringify(obj)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
@@ -148,5 +149,52 @@ describe('Consultation', () => {
     const statusCall = fetchSpy.mock.calls.find(([url]) => String(url).includes('/api/Appointment/10/status'));
     expect(statusCall).toBeTruthy();
     expect(String(statusCall[0])).toContain('status=PrescriptionAdded');
+  });
+
+  test('falls back to lightweight Lab/master/names endpoint when Lab/master fails and seeds doctor login permissions', async () => {
+    const profile = { id: '6', userId: '6', doctorId: '1', email: 'thathasaideepika06@gmail.com', role: 'Doctor' };
+    clearRoleModulePermissions(profile);
+    seedRolePermissionsFromLogin(profile, {
+      role: 'Doctor',
+      permissions: [
+        { module: 'Dashboard', canView: true, canCreate: true, canEdit: true, canDelete: true },
+        { module: 'Consultation', canView: true, canCreate: true, canEdit: true, canDelete: true },
+      ],
+    });
+    expect(hasModulePermission(profile, 'Consultation', 'View')).toBe(true);
+
+    const fetchSpy = jest.fn(async (input, init = {}) => {
+      const url = String(input);
+      const method = String(init.method || 'GET').toUpperCase();
+
+      if (url.includes('/api/Consultation/diagnosis-dropdown')) return jsonResponse(['Fever']);
+      if (url.includes('/api/Lab/master/names')) {
+        return jsonResponse([{ id: 193, testCode: 'CDG001', testName: 'ECG', category: 'Cardiology', price: 400 }]);
+      }
+      if (url.includes('/api/Lab/master')) {
+        return jsonResponse({ message: 'Master timeout' }, 504);
+      }
+      if (url.includes('/api/Appointment') && !url.includes('/vitals')) {
+        return jsonResponse([
+          { id: 12, appointmentId: 12, patientId: 11, doctorId: 1, branchId: 1, patientName: 'Asha', date: '2026-12-10', time: '11:30 AM', status: 'Waiting' },
+        ]);
+      }
+      if (url.includes('/api/Consultation/appointment/12/vitals')) return jsonResponse({});
+      if (url.includes('/api/Consultation/appointment/12') && method === 'GET') return jsonResponse({ message: 'Consultation not found' }, 404);
+      if (url.includes('/api/MedicalHistory/11')) return jsonResponse({ message: 'Not found' }, 404);
+      if (url.includes('user-permissions')) return jsonResponse([]);
+      return jsonResponse({});
+    });
+    global.fetch = fetchSpy;
+
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/doctor/consultation', state: { appointmentId: 12, patientId: 11 } }]}>
+        <Consultation />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Asha')).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'ECG' })).toBeInTheDocument();
+    expect(fetchSpy.mock.calls.some(([url]) => String(url).includes('/api/Lab/master/names'))).toBe(true);
   });
 });

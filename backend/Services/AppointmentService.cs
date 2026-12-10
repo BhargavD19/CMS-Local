@@ -453,16 +453,17 @@ public class AppointmentService : IAppointmentService
     // =====================================================
 
     public async Task<List<AppointmentResponseDto>>
-        GetAllAsync(int hospitalId)
+        GetAllAsync(int hospitalId, int? doctorId = null)
     {
 
         return await _context.Appointments
-
+        .AsNoTracking()
         .Where(x =>
-            x.HospitalId == hospitalId)
+            x.HospitalId == hospitalId &&
+            (!doctorId.HasValue || x.DoctorId == doctorId.Value))
 
         .OrderByDescending(x =>
-            x.CreatedAt)
+            x.Id)
 
 
         .Select(x => new AppointmentResponseDto

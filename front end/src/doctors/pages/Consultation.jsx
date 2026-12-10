@@ -267,6 +267,20 @@ const fetchConsultationForAppointment = async (appointmentId, headers) => {
   if (!id) return null;
 
   try {
+    const response = await fetch(`${CONSULTATION_API}/appointment/${encodeURIComponent(id)}`, { headers });
+    if (response.status === 404) return null;
+    if (response.ok) {
+      const payload = await response.json().catch(() => null);
+      if (Array.isArray(payload) || Array.isArray(payload?.data) || Array.isArray(payload?.items)) {
+        return parseList(payload).find((item) => getRecordAppointmentId(item) === id) || null;
+      }
+      return payload && typeof payload === "object" ? payload : null;
+    }
+  } catch {
+    // Fall back to collection endpoint if single-appointment route is unavailable.
+  }
+
+  try {
     const response = await fetch(CONSULTATION_API, { headers });
     if (!response.ok) return null;
     return (
@@ -295,6 +309,8 @@ function Consultation() {
   const [message, setMessage] = useState("");
   const [diagnosisOptions, setDiagnosisOptions] = useState([]);
   const [labTests, setLabTests] = useState([]);
+  const [labTestsLoading, setLabTestsLoading] = useState(true);
+  const [labTestsError, setLabTestsError] = useState("");
   const [form, setForm] = useState({
     complaintsChoice: "",
     diagnosis: "",
@@ -323,24 +339,41 @@ function Consultation() {
     };
   }, [sessionDoctor.specialization]);
 
-  useEffect(() => {
-    let isActive = true;
-
-    fetchLabMasterTests()
-      .then((tests) => {
-        if (isActive) setLabTests(tests);
-      })
-      .catch((err) => {
-        console.warn("Unable to load lab test master.", err);
-        if (isActive) setLabTests([]);
-      });
-
-    return () => {
-      isActive = false;
-    };
+  const loadLabTests = React.useCallback(async (isActiveRef = { current: true }) => {
+    setLabTestsLoading(true);
+    setLabTestsError("");
+    try {
+      const tests = await fetchLabMasterTests();
+      if (isActiveRef.current) setLabTests(tests);
+    } catch (firstErr) {
+      await new Promise((resolve) => window.setTimeout(resolve, 350));
+      if (!isActiveRef.current) return;
+      try {
+        const retriedTests = await fetchLabMasterTests();
+        if (isActiveRef.current) setLabTests(retriedTests);
+      } catch (err) {
+        console.warn("Unable to load lab test master.", err || firstErr);
+        if (isActiveRef.current) {
+          setLabTests([]);
+          setLabTestsError(err?.message || firstErr?.message || "Unable to load lab tests.");
+        }
+      }
+    } finally {
+      if (isActiveRef.current) setLabTestsLoading(false);
+    }
   }, []);
 
   useEffect(() => {
+    const activeRef = { current: true };
+    loadLabTests(activeRef);
+    return () => {
+      activeRef.current = false;
+    };
+  }, [loadLabTests]);
+
+  useEffect(() => {
+    let isActive = true;
+
     const loadConsultation = async () => {
       try {
         setLoading(true);
@@ -374,18 +407,40 @@ function Consultation() {
           ? `${APPOINTMENTS_API}?${params.toString()}`
           : APPOINTMENTS_API;
 
-        let apiAppointments = [];
-        const appointmentsResponse = await fetch(appointmentsUrl, {
-          headers,
-        });
+        const knownAppointmentId = String(
+          routeState.appointmentId || routeAppointment?.appointmentId || ""
+        ).trim();
+        const knownPatientId = String(
+          routeState.patientId || routeAppointment?.patientId || ""
+        ).trim();
 
-        if (appointmentsResponse.ok) {
-          const data = await appointmentsResponse.json();
+        const safeMedicalHistoryFetch = (patientId) =>
+          patientId
+            ? fetchPatientMedicalHistory(patientId, headers).catch((historyError) => {
+                console.warn("Unable to load patient medical history for consultation.", historyError);
+                if (isActive) {
+                  setError(historyError.message || "Unable to load patient medical history.");
+                }
+                return null;
+              })
+            : Promise.resolve(null);
+
+        const appointmentsPromise = fetch(appointmentsUrl, { headers }).catch(() => null);
+        const consultationPromise = knownAppointmentId
+          ? fetchConsultationForAppointment(knownAppointmentId, headers)
+          : null;
+        const vitalsPromise = knownAppointmentId
+          ? fetchConsultationVitals(knownAppointmentId, headers)
+          : null;
+        const historyPromise =
+          knownAppointmentId && knownPatientId ? safeMedicalHistoryFetch(knownPatientId) : null;
+
+        const appointmentsResponse = await appointmentsPromise;
+        let apiAppointments = [];
+        if (appointmentsResponse?.ok) {
+          const data = await appointmentsResponse.json().catch(() => []);
           let rawAppointments = Array.isArray(data) ? data : [];
-          rawAppointments = filterByLoggedInDoctor(
-            rawAppointments,
-            currentDoctor
-          );
+          rawAppointments = filterByLoggedInDoctor(rawAppointments, currentDoctor);
 
           apiAppointments = rawAppointments.map((item) =>
             normalizeAppointment(item, {
@@ -417,24 +472,24 @@ function Consultation() {
         });
         const detailedAppointment = selectedAppointment;
 
-        const savedConsultation = await fetchConsultationForAppointment(
-          detailedAppointment.appointmentId,
-          headers
-        );
+        const [savedConsultation, backendVitals] = await Promise.all([
+          consultationPromise ||
+            fetchConsultationForAppointment(detailedAppointment.appointmentId, headers),
+          vitalsPromise ||
+            fetchConsultationVitals(detailedAppointment.appointmentId, headers),
+        ]);
 
-        const backendVitals = await fetchConsultationVitals(detailedAppointment.appointmentId, headers);
         const hydratedAppointment = mergeStoredAppointmentVitals({
           ...detailedAppointment,
           ...(backendVitals || {}),
           patientId: detailedAppointment.patientId || savedConsultation?.patientId,
         });
-        let medicalHistory = null;
-        try {
-          medicalHistory = await fetchPatientMedicalHistory(hydratedAppointment.patientId, headers);
-        } catch (historyError) {
-          console.warn("Unable to load patient medical history for consultation.", historyError);
-          setError(historyError.message || "Unable to load patient medical history.");
-        }
+
+        const medicalHistory = historyPromise
+          ? await historyPromise
+          : await safeMedicalHistoryFetch(hydratedAppointment.patientId);
+
+        if (!isActive) return;
 
         const appointmentComplaint = hydratedAppointment.chiefComplaints || "";
 
@@ -459,14 +514,18 @@ function Consultation() {
           resp: hydratedAppointment.respiratoryRate || "",
         });
       } catch (err) {
+        if (!isActive) return;
         console.error(err);
         setError(err.message || "Unable to load consultation.");
       } finally {
-        setLoading(false);
+        if (isActive) setLoading(false);
       }
     };
 
     loadConsultation();
+    return () => {
+      isActive = false;
+    };
   }, [routeState]);
 
   useEffect(() => {
@@ -1047,7 +1106,11 @@ function Consultation() {
               onChange={(event) => addDiagnosisTest(event.target.value)}
             >
               <option value="">
-                {diagnosisTestOptions.length ? "Select diagnosis test" : "No lab file tests available"}
+                {diagnosisTestOptions.length
+                  ? "Select diagnosis test"
+                  : labTestsLoading
+                  ? "Loading lab tests..."
+                  : "No lab file tests available"}
               </option>
               {diagnosisTestOptions.map((test) => {
                 const testName = test.item || test.testName;
@@ -1058,6 +1121,16 @@ function Consultation() {
                 );
               })}
             </select>
+            {!labTestsLoading && !diagnosisTestOptions.length && labTestsError ? (
+              <button
+                type="button"
+                className="cn-retry-lab-tests"
+                onClick={() => loadLabTests()}
+                style={{ marginTop: "6px", fontSize: "12px" }}
+              >
+                Retry loading lab tests
+              </button>
+            ) : null}
             <div className="cn-test-chips">
               {selectedDiagnosisTests.length ? (
                 selectedDiagnosisTests.map((test) => (

@@ -110,43 +110,200 @@ public class BillingController : ControllerBase
         return taxType;
     }
 
-    private static void ApplyTaxBreakdown(Billing bill, string taxType)
+    private bool IsConfiguredTaxInclusive(string billingType)
     {
-        bill.DiscountAmount = Math.Round(bill.SubTotal * bill.Discount / 100m, 2);
-        bill.TaxableAmount = bill.SubTotal - bill.DiscountAmount;
-        bill.GstAmount = Math.Round(bill.TaxableAmount * bill.GstPercentage / 100m, 2);
-        bill.TotalAmount = bill.TaxableAmount + bill.GstAmount;
+        var value = _billingTaxConfiguration[$"BillingTax:{billingType}:TaxInclusive"];
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        if (!bool.TryParse(value, out var isInclusive))
+            throw new InvalidOperationException($"Invalid BillingTax:{billingType}:TaxInclusive configuration.");
+        return isInclusive;
+    }
 
-        bill.CgstPercentage = 0m;
-        bill.SgstPercentage = 0m;
-        bill.IgstPercentage = 0m;
-        bill.CgstAmount = 0m;
-        bill.SgstAmount = 0m;
-        bill.IgstAmount = 0m;
+    private static (decimal SubTotal, decimal DiscountAmount, decimal TaxableAmount, decimal GstAmount, decimal TotalAmount, decimal CgstPercentage, decimal SgstPercentage, decimal IgstPercentage, decimal CgstAmount, decimal SgstAmount, decimal IgstAmount, string TaxType) ComputeTaxBreakdown(
+        decimal grossSubTotal,
+        decimal discountPercent,
+        decimal gstPercentage,
+        string taxType,
+        bool isTaxInclusive)
+    {
+        decimal subTotal;
+        decimal discountAmount;
+        decimal taxableAmount;
+        decimal gstAmount;
+        decimal totalAmount;
 
-        if (bill.GstPercentage == 0m)
+        if (isTaxInclusive && gstPercentage > 0m)
         {
-            bill.TaxType = "None";
+            discountAmount = Math.Round(grossSubTotal * discountPercent / 100m, 2, MidpointRounding.AwayFromZero);
+            totalAmount = Math.Max(0m, grossSubTotal - discountAmount);
+            var taxMultiplier = 1m + (gstPercentage / 100m);
+            taxableAmount = Math.Round(totalAmount / taxMultiplier, 2, MidpointRounding.AwayFromZero);
+            gstAmount = totalAmount - taxableAmount;
+            subTotal = discountPercent == 0m
+                ? taxableAmount
+                : Math.Round(grossSubTotal / taxMultiplier, 2, MidpointRounding.AwayFromZero);
+        }
+        else
+        {
+            subTotal = grossSubTotal;
+            discountAmount = Math.Round(subTotal * discountPercent / 100m, 2);
+            taxableAmount = subTotal - discountAmount;
+            gstAmount = Math.Round(taxableAmount * gstPercentage / 100m, 2);
+            totalAmount = taxableAmount + gstAmount;
+        }
+
+        decimal cgstPercentage = 0m;
+        decimal sgstPercentage = 0m;
+        decimal igstPercentage = 0m;
+        decimal cgstAmount = 0m;
+        decimal sgstAmount = 0m;
+        decimal igstAmount = 0m;
+        string resolvedTaxType;
+
+        if (gstPercentage == 0m)
+        {
+            resolvedTaxType = "None";
         }
         else if (taxType == "CGST_SGST")
         {
-            bill.TaxType = "CGST_SGST";
-            bill.CgstPercentage = bill.GstPercentage / 2m;
-            bill.SgstPercentage = bill.GstPercentage - bill.CgstPercentage;
-            bill.CgstAmount = Math.Round(bill.GstAmount / 2m, 2);
-            bill.SgstAmount = bill.GstAmount - bill.CgstAmount;
+            resolvedTaxType = "CGST_SGST";
+            cgstPercentage = gstPercentage / 2m;
+            sgstPercentage = gstPercentage - cgstPercentage;
+            cgstAmount = Math.Round(gstAmount / 2m, 2, MidpointRounding.AwayFromZero);
+            sgstAmount = gstAmount - cgstAmount;
         }
         else if (taxType == "IGST")
         {
-            bill.TaxType = "IGST";
-            bill.IgstPercentage = bill.GstPercentage;
-            bill.IgstAmount = bill.GstAmount;
+            resolvedTaxType = "IGST";
+            igstPercentage = gstPercentage;
+            igstAmount = gstAmount;
         }
         else
         {
             // Preserve total GST without claiming a specific jurisdictional split.
-            bill.TaxType = "Unspecified";
+            resolvedTaxType = "Unspecified";
         }
+
+        return (subTotal, discountAmount, taxableAmount, gstAmount, totalAmount, cgstPercentage, sgstPercentage, igstPercentage, cgstAmount, sgstAmount, igstAmount, resolvedTaxType);
+    }
+
+    private static void ApplyTaxBreakdown(Billing bill, string taxType, bool isTaxInclusive = false)
+    {
+        var grossSubTotal = isTaxInclusive
+            ? (bill.ConsultationCharge + bill.LabCharge + bill.MedicineCharge > 0m
+                ? bill.ConsultationCharge + bill.LabCharge + bill.MedicineCharge
+                : bill.SubTotal)
+            : bill.SubTotal;
+
+        var computed = ComputeTaxBreakdown(grossSubTotal, bill.Discount, bill.GstPercentage, taxType, isTaxInclusive);
+        bill.SubTotal = computed.SubTotal;
+        bill.DiscountAmount = computed.DiscountAmount;
+        bill.TaxableAmount = computed.TaxableAmount;
+        bill.GstAmount = computed.GstAmount;
+        bill.TotalAmount = computed.TotalAmount;
+        bill.CgstPercentage = computed.CgstPercentage;
+        bill.SgstPercentage = computed.SgstPercentage;
+        bill.IgstPercentage = computed.IgstPercentage;
+        bill.CgstAmount = computed.CgstAmount;
+        bill.SgstAmount = computed.SgstAmount;
+        bill.IgstAmount = computed.IgstAmount;
+        bill.TaxType = computed.TaxType;
+    }
+
+    private static object[] ProjectLabBillingLines(
+        IReadOnlyList<LabBillingLine> tests,
+        decimal gstPercentage,
+        string taxType,
+        bool isTaxInclusive)
+    {
+        if (tests.Count == 0) return Array.Empty<object>();
+
+        var result = new object[tests.Count];
+        if (!isTaxInclusive || gstPercentage <= 0m)
+        {
+            for (var i = 0; i < tests.Count; i++)
+            {
+                var line = tests[i];
+                result[i] = new
+                {
+                    labOrderId = line.LabOrderId,
+                    testCode = line.TestCode,
+                    testName = line.TestName,
+                    quantity = line.Quantity,
+                    unitPrice = line.UnitPrice,
+                    taxableAmount = line.LineTotal,
+                    gstPercentage = 0m,
+                    gstAmount = 0m,
+                    cgstAmount = 0m,
+                    sgstAmount = 0m,
+                    igstAmount = 0m,
+                    lineTotal = line.LineTotal,
+                    taxInclusive = false,
+                    status = line.Status
+                };
+            }
+
+            return result;
+        }
+
+        // Reconcile per-line inclusive tax extraction so line totals sum to the exact pre-discount bill breakdown.
+        var grossTotal = tests.Sum(x => x.LineTotal);
+        var targetSummary = ComputeTaxBreakdown(grossTotal, 0m, gstPercentage, taxType, isTaxInclusive: true);
+        var adjustmentIndex = 0;
+        for (var i = 1; i < tests.Count; i++)
+        {
+            if (tests[i].LineTotal >= tests[adjustmentIndex].LineTotal)
+                adjustmentIndex = i;
+        }
+
+        decimal runningTaxable = 0m;
+        decimal runningCgst = 0m;
+        decimal runningSgst = 0m;
+        decimal runningIgst = 0m;
+        var lineBreakdowns = new (decimal Taxable, decimal Cgst, decimal Sgst, decimal Igst)[tests.Count];
+
+        for (var i = 0; i < tests.Count; i++)
+        {
+            if (i == adjustmentIndex) continue;
+            var lineBreakdown = ComputeTaxBreakdown(tests[i].LineTotal, 0m, gstPercentage, taxType, isTaxInclusive: true);
+            lineBreakdowns[i] = (lineBreakdown.TaxableAmount, lineBreakdown.CgstAmount, lineBreakdown.SgstAmount, lineBreakdown.IgstAmount);
+            runningTaxable += lineBreakdown.TaxableAmount;
+            runningCgst += lineBreakdown.CgstAmount;
+            runningSgst += lineBreakdown.SgstAmount;
+            runningIgst += lineBreakdown.IgstAmount;
+        }
+
+        lineBreakdowns[adjustmentIndex] = (
+            targetSummary.TaxableAmount - runningTaxable,
+            targetSummary.CgstAmount - runningCgst,
+            targetSummary.SgstAmount - runningSgst,
+            targetSummary.IgstAmount - runningIgst
+        );
+
+        for (var i = 0; i < tests.Count; i++)
+        {
+            var line = tests[i];
+            var (lineTaxable, lineCgst, lineSgst, lineIgst) = lineBreakdowns[i];
+            result[i] = new
+            {
+                labOrderId = line.LabOrderId,
+                testCode = line.TestCode,
+                testName = line.TestName,
+                quantity = line.Quantity,
+                unitPrice = line.UnitPrice,
+                taxableAmount = lineTaxable,
+                gstPercentage,
+                gstAmount = lineCgst + lineSgst + lineIgst,
+                cgstAmount = lineCgst,
+                sgstAmount = lineSgst,
+                igstAmount = lineIgst,
+                lineTotal = line.LineTotal,
+                taxInclusive = true,
+                status = line.Status
+            };
+        }
+
+        return result;
     }
 
     private static string? NormalizeTaxType(string? taxType)
@@ -524,22 +681,28 @@ public class BillingController : ControllerBase
             return Forbid();
 
         var tests = await GetLabBillingLinesAsync(appointmentId, HospitalId);
+        var configuredRate = GetConfiguredGstRate("Lab");
+        var configuredTaxType = GetConfiguredTaxType("Lab", configuredRate);
+        var isTaxInclusive = IsConfiguredTaxInclusive("Lab");
+        var grossTotal = tests.Sum(x => x.LineTotal);
+        var summary = ComputeTaxBreakdown(grossTotal, 0m, configuredRate, configuredTaxType, isTaxInclusive);
+
         return Ok(new
         {
             appointmentId = appointment.Id,
             patientId = appointment.PatientId,
             branchId = appointment.BranchId,
-            labTests = tests.Select(x => new
-            {
-                labOrderId = x.LabOrderId,
-                testCode = x.TestCode,
-                testName = x.TestName,
-                quantity = x.Quantity,
-                unitPrice = x.UnitPrice,
-                lineTotal = x.LineTotal,
-                status = x.Status
-            }).ToList(),
-            labTotal = tests.Sum(x => x.LineTotal),
+            taxInclusive = isTaxInclusive,
+            gstPercentage = configuredRate,
+            taxType = summary.TaxType,
+            cgstPercentage = summary.CgstPercentage,
+            sgstPercentage = summary.SgstPercentage,
+            labSubTotal = summary.SubTotal,
+            labCgstTotal = summary.CgstAmount,
+            labSgstTotal = summary.SgstAmount,
+            labGstTotal = summary.GstAmount,
+            labTests = ProjectLabBillingLines(tests, configuredRate, summary.TaxType, isTaxInclusive),
+            labTotal = summary.TotalAmount,
             totalTests = tests.Count
         });
     }
@@ -942,6 +1105,9 @@ public class BillingController : ControllerBase
         if (string.Equals(bill.BillingType, "Lab", StringComparison.OrdinalIgnoreCase))
         {
             var tests = await GetLabBillingLinesAsync(bill.AppointmentId, HospitalId);
+            var isTaxInclusive = bill.GstPercentage > 0m &&
+                IsConfiguredTaxInclusive("Lab") &&
+                Math.Abs((bill.TotalAmount + bill.discountAmount) - bill.LabCharge) <= 0.05m;
             return Ok(new
             {
                 bill.Id,
@@ -981,6 +1147,7 @@ public class BillingController : ControllerBase
                 bill.SgstAmount,
                 bill.IgstPercentage,
                 bill.IgstAmount,
+                taxInclusive = isTaxInclusive,
                 bill.TotalAmount,
                 bill.PaidAmount,
                 bill.RefundedAmount,
@@ -989,16 +1156,7 @@ public class BillingController : ControllerBase
                 bill.Status,
                 bill.CreatedAt,
                 clinic,
-                labTests = tests.Select(x => new
-                {
-                    labOrderId = x.LabOrderId,
-                    testCode = x.TestCode,
-                    testName = x.TestName,
-                    quantity = x.Quantity,
-                    unitPrice = x.UnitPrice,
-                    lineTotal = x.LineTotal,
-                    status = x.Status
-                }).ToList(),
+                labTests = ProjectLabBillingLines(tests, bill.GstPercentage, bill.TaxType, isTaxInclusive),
                 labTotal = tests.Sum(x => x.LineTotal),
                 labChargeMatchesCurrentOrders = tests.Sum(x => x.LineTotal) == bill.LabCharge
             });
@@ -1694,6 +1852,7 @@ public class BillingController : ControllerBase
         // are not authoritative for new invoices.
         var configuredRate = GetConfiguredGstRate(billingType);
         var configuredTaxType = GetConfiguredTaxType(billingType, configuredRate);
+        var isTaxInclusive = IsConfiguredTaxInclusive(billingType);
 
         var bill = new Billing
         {
@@ -1750,7 +1909,7 @@ public class BillingController : ControllerBase
                 DateTime.UtcNow
         };
 
-        ApplyTaxBreakdown(bill, configuredTaxType);
+        ApplyTaxBreakdown(bill, configuredTaxType, isTaxInclusive);
 
         // Save the invoice and attach OTC sales atomically, preventing partial billing.
         await using (var billingTx = await _context.Database.BeginTransactionAsync(
@@ -1911,17 +2070,11 @@ public class BillingController : ControllerBase
                 bill.MedicineCharge,
 
             labTests = bill.BillingType == "Lab"
-                ? (await GetLabBillingLinesAsync(bill.AppointmentId, HospitalId))
-                    .Select(x => new
-                    {
-                        labOrderId = x.LabOrderId,
-                        testCode = x.TestCode,
-                        testName = x.TestName,
-                        quantity = x.Quantity,
-                        unitPrice = x.UnitPrice,
-                        lineTotal = x.LineTotal,
-                        status = x.Status
-                    }).ToArray()
+                ? ProjectLabBillingLines(
+                    await GetLabBillingLinesAsync(bill.AppointmentId, HospitalId),
+                    bill.GstPercentage,
+                    bill.TaxType,
+                    isTaxInclusive)
                 : null,
 
             medicineChargeSource = bill.BillingType == "Pharmacy"
@@ -1970,6 +2123,7 @@ public class BillingController : ControllerBase
             sgstAmount = bill.SgstAmount,
             igstPercentage = bill.IgstPercentage,
             igstAmount = bill.IgstAmount,
+            taxInclusive = isTaxInclusive,
             totalAmount = bill.TotalAmount,
 
             paymentMode =
@@ -2310,10 +2464,22 @@ public class BillingController : ControllerBase
         if (dto.GstPercentage < 0 || dto.GstPercentage > 100)
             return BadRequest(new { message = "GST percentage must be between 0 and 100." });
 
+        var isTaxInclusive = IsConfiguredTaxInclusive(type);
+        var effectiveTaxType = normalizedTaxType;
         bill.Discount = dto.Discount;
-        bill.GstPercentage = dto.GstPercentage;
+        if (type == "Lab")
+        {
+            var configuredRate = GetConfiguredGstRate(type);
+            bill.GstPercentage = dto.GstPercentage > 0m ? dto.GstPercentage : configuredRate;
+            if (string.IsNullOrWhiteSpace(taxType))
+                effectiveTaxType = GetConfiguredTaxType(type, bill.GstPercentage);
+        }
+        else
+        {
+            bill.GstPercentage = dto.GstPercentage;
+        }
 
-        ApplyTaxBreakdown(bill, normalizedTaxType);
+        ApplyTaxBreakdown(bill, effectiveTaxType, isTaxInclusive);
 
         bill.PaymentMode =
             dto.PaymentMode ?? bill.PaymentMode;

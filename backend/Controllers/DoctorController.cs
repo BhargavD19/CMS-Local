@@ -83,14 +83,16 @@ public class DoctorController : ControllerBase
         var hospitalId = GetHospitalId();
         var today = DateTime.Today;
 
-        var appointments = await _context.Appointments
+        var appointments = (await _context.Appointments
+            .AsNoTracking()
             .Include(x => x.Patient)
             .Where(x =>
                 x.DoctorId == doctorId &&
                 x.HospitalId == hospitalId &&
                 x.Date.Date == today)
+            .ToListAsync())
             .OrderBy(x => x.StartTime)
-            .ToListAsync();
+            .ToList();
 
         var totalAppointments = appointments.Count;
 
