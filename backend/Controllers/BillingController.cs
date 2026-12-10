@@ -1366,6 +1366,25 @@ public class BillingController : ControllerBase
                 totalAmount =
                     x.TotalAmount,
 
+                paidAmount = _context.BillingPaymentTransactions
+                    .Where(t => t.BillingId == x.Id && t.HospitalId == HospitalId && t.Status == "Paid")
+                    .Sum(t => (decimal?)t.Amount) ?? 0m,
+
+                refundedAmount = _context.HospitalPaymentRefunds
+                    .Where(r => r.BillingId == x.Id && r.HospitalId == HospitalId && (r.Status == "processed" || r.Status == "SUCCESS"))
+                    .Sum(r => (decimal?)r.Amount) ?? 0m,
+
+                outstandingAmount = x.TotalAmount
+                    - (_context.BillingPaymentTransactions
+                        .Where(t => t.BillingId == x.Id && t.HospitalId == HospitalId && t.Status == "Paid")
+                        .Sum(t => (decimal?)t.Amount) ?? 0m)
+                    + (_context.HospitalPaymentRefunds
+                        .Where(r => r.BillingId == x.Id && r.HospitalId == HospitalId && (r.Status == "processed" || r.Status == "SUCCESS"))
+                        .Sum(r => (decimal?)r.Amount) ?? 0m)
+                    + (_context.HospitalPaymentDisputes
+                        .Where(d => d.HospitalId == HospitalId && d.Transaction.BillingId == x.Id && d.Status == "Lost")
+                        .Sum(d => (decimal?)d.Amount) ?? 0m),
+
                 paymentMode =
                     x.PaymentMode,
 
@@ -1578,6 +1597,25 @@ public class BillingController : ControllerBase
 
                 totalAmount =
                     x.TotalAmount,
+
+                paidAmount = _context.BillingPaymentTransactions
+                    .Where(t => t.BillingId == x.Id && t.HospitalId == HospitalId && t.Status == "Paid")
+                    .Sum(t => (decimal?)t.Amount) ?? 0m,
+
+                refundedAmount = _context.HospitalPaymentRefunds
+                    .Where(r => r.BillingId == x.Id && r.HospitalId == HospitalId && (r.Status == "processed" || r.Status == "SUCCESS"))
+                    .Sum(r => (decimal?)r.Amount) ?? 0m,
+
+                outstandingAmount = x.TotalAmount
+                    - (_context.BillingPaymentTransactions
+                        .Where(t => t.BillingId == x.Id && t.HospitalId == HospitalId && t.Status == "Paid")
+                        .Sum(t => (decimal?)t.Amount) ?? 0m)
+                    + (_context.HospitalPaymentRefunds
+                        .Where(r => r.BillingId == x.Id && r.HospitalId == HospitalId && (r.Status == "processed" || r.Status == "SUCCESS"))
+                        .Sum(r => (decimal?)r.Amount) ?? 0m)
+                    + (_context.HospitalPaymentDisputes
+                        .Where(d => d.HospitalId == HospitalId && d.Transaction.BillingId == x.Id && d.Status == "Lost")
+                        .Sum(d => (decimal?)d.Amount) ?? 0m),
 
                 paymentMode =
                     x.PaymentMode,

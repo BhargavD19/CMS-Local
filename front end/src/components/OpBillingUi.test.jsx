@@ -377,4 +377,121 @@ describe('OpBillingUi InvoicePaymentCheckout', () => {
     expect(screen.getByText(/Existing payment link reserving ₹300\.00/i)).toBeInTheDocument();
     expect(screen.getByLabelText('Amount to pay')).toHaveValue(200);
   });
+
+  test('creates dynamic Cashfree Payment Link and closes checkout when link reconciliation confirms payment', async () => {
+    const onUpdated = jest.fn();
+    const onClose = jest.fn();
+
+    jest.spyOn(api, 'loadInvoicePaymentSettings').mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }));
+    jest.spyOn(api, 'fetchHospitalPaymentGatewayStatus').mockResolvedValueOnce({
+      enabled: true,
+      mode: 'Test',
+      paymentLinksEnabled: true,
+    });
+    jest.spyOn(api, 'fetchInvoiceForCheckout')
+      .mockResolvedValueOnce({
+        id: 15,
+        invoiceNumber: 'BILL-15',
+        billingType: 'Pharmacy',
+        patientName: 'Rajini',
+        totalAmount: 2079.62,
+        paidAmount: 0,
+        outstandingAmount: 2079.62,
+        status: 'Pending',
+      })
+      .mockResolvedValueOnce({
+        id: 15,
+        invoiceNumber: 'BILL-15',
+        billingType: 'Pharmacy',
+        patientName: 'Rajini',
+        totalAmount: 2079.62,
+        paidAmount: 0,
+        outstandingAmount: 2079.62,
+        status: 'Pending',
+      })
+      .mockResolvedValueOnce({
+        id: 15,
+        invoiceNumber: 'BILL-15',
+        billingType: 'Pharmacy',
+        patientName: 'Rajini',
+        totalAmount: 2079.62,
+        paidAmount: 2079.62,
+        outstandingAmount: 0,
+        status: 'Paid',
+      });
+    jest.spyOn(api, 'fetchHospitalBillingOrders').mockResolvedValue({
+      billingId: 15,
+      reservedAmount: 0,
+      availableAmount: 2079.62,
+      orders: [],
+      paymentLinks: [],
+    });
+    const createLinkSpy = jest.spyOn(api, 'createHospitalPaymentLink').mockResolvedValueOnce({
+      paymentLinkId: 91,
+      linkUrl: 'https://payments-test.cashfree.com/links/rx-91',
+      amount: 2079.62,
+      status: 'Active',
+    });
+    const reconcileLinkSpy = jest.spyOn(api, 'reconcileHospitalPaymentLink').mockResolvedValueOnce({
+      paymentLinkId: 91,
+      paymentConfirmed: true,
+      status: 'Paid',
+    });
+
+    render(
+      <InvoicePaymentCheckout
+        invoice={{ id: 15, invoiceNumber: 'BILL-15', billingType: 'Pharmacy', totalAmount: 2079.62, status: 'Pending' }}
+        initialMethod="link"
+        onUpdated={onUpdated}
+        onClose={onClose}
+      />
+    );
+
+    expect(await screen.findByText(/CASHFREE TEST/i)).toBeInTheDocument();
+    const linkTab = screen.getByRole('tab', { name: 'Payment Link' });
+    expect(linkTab).toHaveAttribute('aria-selected', 'true');
+
+    const generateLinkBtn = screen.getByRole('button', { name: 'Generate Payment Link' });
+    await waitFor(() => expect(generateLinkBtn).toBeEnabled());
+    fireEvent.click(generateLinkBtn);
+
+    expect(await screen.findByText('https://payments-test.cashfree.com/links/rx-91')).toBeInTheDocument();
+    expect(createLinkSpy).toHaveBeenCalledWith(expect.objectContaining({ billingId: 15, amount: 2079.62 }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Refresh payment status/i }));
+
+    await waitFor(() => {
+      expect(reconcileLinkSpy).toHaveBeenCalledWith(91);
+      expect(onUpdated).toHaveBeenCalledWith(expect.objectContaining({ id: 15, status: 'Paid', paidAmount: 2079.62, outstandingAmount: 0 }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  test('disables Cashfree actions dynamically when gateway status reports disabled', async () => {
+    jest.spyOn(api, 'loadInvoicePaymentSettings').mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { status: 403 }));
+    jest.spyOn(api, 'fetchHospitalPaymentGatewayStatus').mockResolvedValueOnce({
+      enabled: false,
+      reason: 'Cashfree merchant credentials missing.',
+    });
+    jest.spyOn(api, 'fetchInvoiceForCheckout').mockResolvedValueOnce({
+      id: 16,
+      invoiceNumber: 'BILL-16',
+      totalAmount: 500,
+      paidAmount: 0,
+      outstandingAmount: 500,
+      status: 'Pending',
+    });
+    jest.spyOn(api, 'fetchHospitalBillingOrders').mockResolvedValueOnce({
+      billingId: 16,
+      reservedAmount: 0,
+      availableAmount: 500,
+      orders: [],
+      paymentLinks: [],
+    });
+
+    render(<InvoicePaymentCheckout invoice={{ id: 16, invoiceNumber: 'BILL-16', totalAmount: 500, status: 'Pending' }} />);
+
+    expect(await screen.findByText(/Cashfree gateway is currently disabled or unverified/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Generate UPI QR' })).toBeDisabled();
+  });
 });

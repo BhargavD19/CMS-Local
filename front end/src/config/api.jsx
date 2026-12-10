@@ -696,6 +696,12 @@ export const PAYMENT_API_CONTRACTS = {
     "auth": "hospital",
     "query": []
   },
+  "GET hospital-payments/gateway-status": {
+    "method": "GET",
+    "path": "hospital-payments/gateway-status",
+    "auth": "hospital",
+    "query": []
+  },
   "POST hospital-payments/orders/{localOrderId}/cancel": {
     "method": "POST",
     "path": "hospital-payments/orders/{localOrderId}/cancel",

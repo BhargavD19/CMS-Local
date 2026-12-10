@@ -17,8 +17,7 @@ import {
 } from "../../components/OpBillingUi";
 import { parseList, requestJson } from "../receptionApi";
 import { unwrapBillingResponse, billingPaymentStatus } from "../../utils/patientBills";
-import { createHospitalPaymentOrder, fetchHospitalPaymentOrder, verifyHospitalPayment, loadInvoicePaymentSettings } from '../../utils/paymentApi';
-import { readCheckoutOrder, runVerifiedCheckout } from '../../utils/paymentApi';
+import { createHospitalPaymentOrder, fetchHospitalPaymentGatewayStatus, fetchHospitalPaymentOrder, verifyHospitalPayment, loadInvoicePaymentSettings, readCheckoutOrder, runVerifiedCheckout, unwrapPaymentData } from '../../utils/paymentApi';
 import { getReceptionistProfile } from "../receptionSession";
 import { getNurseProfile } from "../../Nurse/nurseSession";
 import { canUseModulePermission, useRolePermissionsSync } from "../../utils/rolePermissions";
@@ -1726,7 +1725,21 @@ function ReceptionBilling() {
   const [invoice, setInvoice] = useState(null);
   const [paymentCheckoutInvoice, setPaymentCheckoutInvoice] = useState(null);
   const [invoicePaymentInstructions, setInvoicePaymentInstructions] = useState(null);
-  useEffect(() => { let active = true; loadInvoicePaymentSettings().then(settings => { if (active) setInvoicePaymentInstructions(settings.active); }).catch(() => {}); return () => { active = false; }; }, []);
+  const [gatewayStatus, setGatewayStatus] = useState(null);
+  useEffect(() => {
+    let active = true;
+    loadInvoicePaymentSettings().then(settings => { if (active) setInvoicePaymentInstructions(settings.active); }).catch(() => {});
+    fetchHospitalPaymentGatewayStatus()
+      .then((response) => {
+        if (!active) return;
+        const status = unwrapPaymentData(response);
+        if (status && typeof status === "object" && "enabled" in status) {
+          setGatewayStatus(status);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
   const getInitialBillingMode = () => {
     try {
       const qp = new URLSearchParams(location?.search || window.location.search || "");
@@ -2127,30 +2140,105 @@ function ReceptionBilling() {
     let cancelled = false;
     setPharmacyPrescriptionLoading(true);
 
-    requestJson(`Billing/appointments/${encodeURIComponent(appointmentId)}/prescription`)
-      .then((data) => {
+    Promise.allSettled([
+      requestJson(`Billing/appointments/${encodeURIComponent(appointmentId)}/dispensed-medicines`),
+      requestJson(`Billing/appointments/${encodeURIComponent(appointmentId)}/prescription`),
+    ])
+      .then(([dispensedResult, prescriptionResult]) => {
         if (cancelled) return;
-        const medicines = parseList(data?.medicines ?? data?.Medicines ?? []);
+        if (dispensedResult.status === "rejected" && prescriptionResult.status === "rejected") {
+          throw prescriptionResult.reason || dispensedResult.reason;
+        }
+        const dispensedData = dispensedResult.status === "fulfilled" ? unwrapBillingResponse(dispensedResult.value) : null;
+        const prescriptionData = prescriptionResult.status === "fulfilled" ? unwrapBillingResponse(prescriptionResult.value) : null;
+        const dispensedItems = parseList(
+          dispensedData?.dispensedMedicines ??
+          dispensedData?.DispensedMedicines ??
+          dispensedData?.dispensingItems ??
+          dispensedData?.medicines ??
+          dispensedData?.Medicines ??
+          dispensedData?.items ??
+          []
+        );
+        const prescribedItems = parseList(
+          prescriptionData?.medicines ??
+          prescriptionData?.Medicines ??
+          prescriptionData?.items ??
+          []
+        );
+
+        const prescribedByKey = new Map();
+        prescribedItems.forEach((item) => {
+          const itemId = item?.prescriptionItemId ?? item?.PrescriptionItemId ?? item?.id ?? item?.Id;
+          if (itemId != null && itemId !== "") prescribedByKey.set(`id:${itemId}`, item);
+          const nameKey = String(item?.medicineName ?? item?.MedicineName ?? "").trim().toLowerCase();
+          if (nameKey) prescribedByKey.set(`name:${nameKey}`, item);
+        });
+
+        const sourceItems = dispensedItems.length ? dispensedItems : prescribedItems;
+        const diagnosisLabel =
+          dispensedData?.diagnosis ??
+          dispensedData?.Diagnosis ??
+          prescriptionData?.diagnosis ??
+          prescriptionData?.Diagnosis ??
+          "Prescription";
 
         setPharmacyRows(
-          medicines
+          sourceItems
             .filter((medicine) =>
               String(medicine?.medicineName ?? medicine?.MedicineName ?? "").trim()
             )
-            .map((medicine, index) => ({
-              id: medicine.id ?? medicine.Id ?? `rx-${appointmentId}-${index}`,
-              prescriptionItemId: medicine.id ?? medicine.Id ?? null,
-              diagnosis: data?.diagnosis ?? data?.Diagnosis ?? "Prescription",
-              item: medicine.medicineName ?? medicine.MedicineName,
-              dosage: medicine.dosage ?? medicine.Dosage ?? "",
-              frequency: medicine.frequency ?? medicine.Frequency ?? "",
-              duration: medicine.duration ?? medicine.Duration ?? "",
-              notes: medicine.notes ?? medicine.Notes ?? "",
-              quantity: Math.max(1, Number(medicine.dispensedQuantity ?? medicine.DispensedQuantity ?? medicine.quantity ?? medicine.Quantity ?? medicine.prescribedQuantity ?? medicine.PrescribedQuantity ?? medicine.qty ?? medicine.Qty ?? 1) || 1),
-              unitPrice: Number(medicine.sellingPrice ?? medicine.SellingPrice ?? medicine.unitPrice ?? medicine.UnitPrice ?? 0),
-              price: Number(medicine.sellingPrice ?? medicine.SellingPrice ?? medicine.unitPrice ?? medicine.UnitPrice ?? 0),
-              source: "Prescription"
-            }))
+            .map((medicine, index) => {
+              const rxItemId = medicine.prescriptionItemId ?? medicine.PrescriptionItemId ?? medicine.id ?? medicine.Id ?? null;
+              const nameKey = String(medicine?.medicineName ?? medicine?.MedicineName ?? "").trim().toLowerCase();
+              const rxFallback =
+                (rxItemId != null ? prescribedByKey.get(`id:${rxItemId}`) : null) ||
+                prescribedByKey.get(`name:${nameKey}`) ||
+                {};
+              const quantity = Math.max(
+                1,
+                Number(
+                  medicine.dispensedQuantity ??
+                  medicine.DispensedQuantity ??
+                  medicine.quantity ??
+                  medicine.Quantity ??
+                  rxFallback.prescribedQuantity ??
+                  rxFallback.PrescribedQuantity ??
+                  medicine.prescribedQuantity ??
+                  medicine.PrescribedQuantity ??
+                  medicine.qty ??
+                  medicine.Qty ??
+                  1
+                ) || 1
+              );
+              const unitPrice = Number(
+                medicine.sellingPrice ??
+                medicine.SellingPrice ??
+                medicine.unitPrice ??
+                medicine.UnitPrice ??
+                medicine.price ??
+                medicine.Price ??
+                rxFallback.sellingPrice ??
+                rxFallback.SellingPrice ??
+                rxFallback.unitPrice ??
+                rxFallback.UnitPrice ??
+                0
+              );
+              return {
+                id: rxItemId ?? `rx-${appointmentId}-${index}`,
+                prescriptionItemId: rxItemId,
+                diagnosis: diagnosisLabel,
+                item: medicine.medicineName ?? medicine.MedicineName,
+                dosage: medicine.dosage ?? medicine.Dosage ?? rxFallback.dosage ?? rxFallback.Dosage ?? "",
+                frequency: medicine.frequency ?? medicine.Frequency ?? rxFallback.frequency ?? rxFallback.Frequency ?? "",
+                duration: medicine.duration ?? medicine.Duration ?? rxFallback.duration ?? rxFallback.Duration ?? "",
+                notes: medicine.notes ?? medicine.Notes ?? rxFallback.notes ?? rxFallback.Notes ?? "",
+                quantity,
+                unitPrice,
+                price: unitPrice,
+                source: dispensedItems.length ? "Dispensed" : "Prescription",
+              };
+            })
         );
       })
       .catch((error) => {
@@ -2447,7 +2535,19 @@ function ReceptionBilling() {
     const lineItems = buildServiceLineItems(details.rows, details.type);
     const testNames = lineItems.map((item) => item.item).filter(Boolean).join(", ");
 
-    if (isPharmacy) return { appointmentId, patientId, branchId, discount, paymentMethod: paymentMode };
+    if (isPharmacy) {
+      return {
+        appointmentId,
+        patientId,
+        branchId,
+        discount,
+        paymentMode,
+        PaymentMode: paymentMode,
+        paymentMethod: paymentMode,
+        billingType: "Pharmacy",
+        BillingType: "Pharmacy",
+      };
+    }
 
     return {
       appointmentId,
@@ -2576,12 +2676,7 @@ function ReceptionBilling() {
         if (backendRows.length) details.rows = backendRows;
         const backendTotal = readAmount(savedInvoice, AMOUNT_KEYS.total, NaN);
         if (!Number.isFinite(backendTotal)) throw new Error("The pharmacy bill was saved, but the response did not include its total. Refresh the bill list to view it before recording payment.");
-        details.totals = {
-          ...details.totals,
-          subtotal: readAmount(savedInvoice, ["subtotal", "Subtotal", "medicineCharge", "MedicineCharge"], backendTotal),
-          total: backendTotal,
-          grossTotal: readAmount(savedInvoice, ["grossTotal", "GrossTotal"], backendTotal),
-        };
+        details.totals = hydrateSavedServiceTotals(savedInvoice, details.totals);
       } else if (details.type === "diagnostic") {
         const backendRows = normalizeServiceBillRows(savedInvoice, "diagnostic");
         if (backendRows.length) details.rows = backendRows;
@@ -2638,8 +2733,8 @@ function ReceptionBilling() {
             ? details.totals.total
             : 0
         ),
-        paymentStatus: payload.paymentStatus,
-        PaymentStatus: payload.PaymentStatus,
+        paymentStatus: savedInvoice.paymentStatus || savedInvoice.PaymentStatus || savedInvoice.status || savedInvoice.Status || payload.paymentStatus,
+        PaymentStatus: savedInvoice.paymentStatus || savedInvoice.PaymentStatus || savedInvoice.status || savedInvoice.Status || payload.PaymentStatus,
         paidDate: payload.paidDate,
         paymentMethod: details.paymentMode || "Cash",
         transactionId: savedInvoice.transactionId || savedInvoice.TransactionId || editingBill?.transactionId || `TXN-${Math.floor(100000 + Math.random() * 900000)}`,
@@ -2647,6 +2742,7 @@ function ReceptionBilling() {
       };
       const paymentInvoiceShape = await applyBillPayment(invoiceShape, details.paymentMode);
       if (!paymentInvoiceShape) return false;
+      const isCheckoutOpened = String(details.paymentMode || "Cash").trim().toLowerCase() !== "cash";
       setInvoice(paymentInvoiceShape);
       storeLatestInvoice(paymentInvoiceShape);
       if (details.type === "diagnostic") {
@@ -2657,7 +2753,13 @@ function ReceptionBilling() {
         });
       }
       setEditingBill(null);
-      showMessage(`${billingMode === "pharmacy" ? "Pharmacy" : "Diagnostic test"} bill ${canUpdate ? "updated" : "generated"} successfully`, "success", { autoHide: true });
+      showMessage(
+        isCheckoutOpened
+          ? `${billingMode === "pharmacy" ? "Pharmacy" : "Diagnostic test"} bill ${canUpdate ? "updated" : "generated"}. Complete Cashfree payment in the checkout dialog.`
+          : `${billingMode === "pharmacy" ? "Pharmacy" : "Diagnostic test"} bill ${canUpdate ? "updated" : "generated"} successfully`,
+        "success",
+        { autoHide: true }
+      );
       showTopNotification({
         message: `${billingMode === "pharmacy" ? "Pharmacy" : "Diagnostic"} bill of ${formatCurrency(details.totals.total)} is ${paymentInvoiceShape.paymentStatus || "Pending"} for ${details.patientName}.`,
         patientName: details.patientName,
@@ -2676,7 +2778,10 @@ function ReceptionBilling() {
       setDiagnosticRows([]);
       setPharmacyRows([]);
 
-      printServiceInvoice({ ...details, paymentInstructions: invoicePaymentInstructions, invoiceNo: paymentInvoiceShape.invoiceNo, paymentStatus: paymentInvoiceShape.paymentStatus || paymentInvoiceShape.status, autoPrint });
+      const latestStatus = String(paymentInvoiceShape.paymentStatus || paymentInvoiceShape.status || "").toLowerCase();
+      if (!isCheckoutOpened || latestStatus === "paid") {
+        printServiceInvoice({ ...details, paymentInstructions: invoicePaymentInstructions, invoiceNo: paymentInvoiceShape.invoiceNo, paymentStatus: paymentInvoiceShape.paymentStatus || paymentInvoiceShape.status, autoPrint });
+      }
       return true;
     }
 
@@ -3776,7 +3881,7 @@ function ReceptionBilling() {
 
   return (
     <section className="rc-page rc-billing-page">
-      {paymentCheckoutInvoice && <InvoicePaymentCheckout key={String(getBillingPaymentBillId(paymentCheckoutInvoice))} invoice={paymentCheckoutInvoice} canPay={canCreateBill} onClose={() => setPaymentCheckoutInvoice(null)} onUpdated={async fresh => {
+      {paymentCheckoutInvoice && <InvoicePaymentCheckout key={String(getBillingPaymentBillId(paymentCheckoutInvoice))} invoice={paymentCheckoutInvoice} canPay={canCreateBill} initialMethod={paymentCheckoutInvoice?.paymentMode || paymentCheckoutInvoice?.PaymentMode || form.paymentMode} onClose={() => setPaymentCheckoutInvoice(null)} onUpdated={async fresh => {
         const mergedStatus = fresh?.paymentStatus || fresh?.PaymentStatus || fresh?.status || fresh?.Status || paymentCheckoutInvoice?.status || paymentCheckoutInvoice?.paymentStatus || 'Pending';
         const fallbackType = String(fresh?.billingType || paymentCheckoutInvoice?.billingType || 'op').toLowerCase();
         const next = {
@@ -4275,10 +4380,20 @@ function ReceptionBilling() {
                   onChange={(e) => setField("paymentMode", e.target.value)}
                   className={fieldErrors.paymentMode ? "is-invalid" : ""}
                 >
+                  <option value="Cashfree">
+                    {gatewayStatus?.enabled
+                      ? `Cashfree (${gatewayStatus.mode || "Test"} · UPI QR / Card / Link)`
+                      : gatewayStatus?.enabled === false
+                        ? "Cashfree (Unavailable)"
+                        : "Cashfree (Online)"}
+                  </option>
                   <option value="UPI">UPI</option>
                   <option value="Cash">Cash</option>
                   <option value="Card">Card</option>
                 </select>
+                {gatewayStatus?.enabled === false && String(form.paymentMode || "").toLowerCase() !== "cash" ? (
+                  <small className="rc-field-error">{gatewayStatus.reason || "Cashfree gateway is currently disabled."}</small>
+                ) : null}
                 {fieldErrors.paymentMode ? <small className="rc-field-error">{fieldErrors.paymentMode}</small> : null}
               </label>
               {billingMode === "consultation" ? (

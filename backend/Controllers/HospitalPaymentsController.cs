@@ -321,6 +321,16 @@ public sealed class HospitalPaymentsController : ControllerBase
     {
         public List<HospitalPaymentRecoveryRequest> Payments { get; set; } = new();
     }
+    [HttpGet("gateway-status")]
+    public async Task<IActionResult> GetGatewayStatus(CancellationToken ct)
+    {
+        Response.Headers["Cache-Control"] = "no-store";
+        if (HospitalId <= 0)
+            return Forbid();
+
+        return await _orderService.GetGatewayStatusAsync(HospitalId, ct);
+    }
+
     [HttpPost("orders")]
     public async Task<IActionResult> CreateOrder([FromBody] CreateHospitalPaymentOrderDto dto)
     {

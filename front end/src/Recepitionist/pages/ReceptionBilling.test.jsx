@@ -371,4 +371,178 @@ describe('ReceptionBilling diagnostic GST-inclusive flow', () => {
       expect(within(dialog).getByText(/Pay Full \(₹5,000\.00\)/i)).toBeInTheDocument();
     });
   });
+
+  test('loads dispensed medicines for Pharmacy billing, posts paymentMode, and opens Cashfree checkout without printing unpaid popup', async () => {
+    window.history.pushState({}, '', '/reception/billing?mode=pharmacy');
+    const today = new Date().toISOString().slice(0, 10);
+    let postedPharmacyPayload = null;
+    const savedPharmacyBills = [];
+
+    global.fetch = jest.fn(async (input, init = {}) => {
+      const url = typeof input === 'string' ? input : input.url;
+      const method = (init.method || 'GET').toUpperCase();
+
+      if (url.includes('/api/Billing/appointments') && !url.includes('/prescription') && !url.includes('/dispensed-medicines')) {
+        return jsonResponse([
+          {
+            appointmentId: 12,
+            id: 12,
+            patientId: 11,
+            patientName: 'Rajini',
+            patientPhone: '9876543211',
+            doctorId: 1,
+            doctorName: 'Dr. Doctor',
+            hospitalId: 1,
+            branchId: 1,
+            branchName: 'Main Branch',
+            appointmentDate: today,
+            startTime: '11:00 AM',
+            status: 'Completed',
+            diagnosis: 'Infection',
+          },
+        ]);
+      }
+      if (url.endsWith('/api/Appointment')) return jsonResponse([]);
+      if (url.endsWith('/api/Patient')) {
+        return jsonResponse([{ id: 11, name: 'Rajini', phone: '9876543211', hospitalId: 1, branchId: 1 }]);
+      }
+      if (url.includes('/api/Billing/appointments/12/dispensed-medicines')) {
+        return jsonResponse({
+          appointmentId: 12,
+          dispensedMedicines: [
+            {
+              prescriptionItemId: 101,
+              medicineName: 'Amoxicillin 500mg',
+              quantity: 10,
+              unitPrice: 45,
+              lineTotal: 450,
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/Billing/appointments/12/prescription')) {
+        return jsonResponse({
+          appointmentId: 12,
+          diagnosis: 'Bacterial Infection',
+          medicines: [
+            {
+              id: 101,
+              medicineName: 'Amoxicillin 500mg',
+              dosage: '500mg',
+              frequency: '1-0-1',
+              duration: '5 days',
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/hospital-payments/gateway-status')) {
+        return jsonResponse({ enabled: true, mode: 'Test', paymentLinksEnabled: true });
+      }
+      if (url.includes('/api/Billing/pharmacy') && method === 'POST') {
+        postedPharmacyPayload = JSON.parse(init.body);
+        const created = {
+          id: 1018,
+          invoiceNumber: 'BILL-1018',
+          appointmentId: 12,
+          patientId: 11,
+          patientName: 'Rajini',
+          hospitalId: 1,
+          branchId: 1,
+          billingType: 'Pharmacy',
+          medicineCharge: 450,
+          subTotal: 450,
+          discountAmount: 0,
+          taxPercentage: 0,
+          gstPercentage: 0,
+          totalAmount: 450,
+          paidAmount: 0,
+          outstandingAmount: 450,
+          paymentMode: postedPharmacyPayload.paymentMode || 'Cashfree',
+          status: 'Pending',
+          createdAt: new Date().toISOString(),
+          medicines: [
+            {
+              medicineName: 'Amoxicillin 500mg',
+              quantity: 10,
+              unitPrice: 45,
+              totalAmount: 450,
+            },
+          ],
+        };
+        savedPharmacyBills.push(created);
+        return jsonResponse(created);
+      }
+      if (url.includes('/api/Billing/pharmacy') && method === 'GET') {
+        return jsonResponse(savedPharmacyBills);
+      }
+      if (url.includes('/api/Billing/op') || url.includes('/api/Billing/lab')) {
+        return jsonResponse([]);
+      }
+      if (url.includes('/api/hospital-payments/bills/1018/orders')) {
+        return jsonResponse({
+          billingId: 1018,
+          outstandingAmount: 450,
+          reservedAmount: 0,
+          availableAmount: 450,
+          orders: [],
+          paymentLinks: [],
+        });
+      }
+      if (url.includes('/api/Billing/1018')) {
+        return jsonResponse({ ...savedPharmacyBills[0], paidAmount: 0, outstandingAmount: 450 });
+      }
+      if (url.includes('/api/InvoiceSettings') || url.includes('/api/Billing/payment-instructions')) {
+        return jsonResponse({});
+      }
+      return jsonResponse([]);
+    });
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/reception/billing?mode=pharmacy']}>
+        <ToastProvider>
+          <ReceptionBilling />
+        </ToastProvider>
+      </MemoryRouter>
+    );
+
+    const toggleBtn = await waitFor(() => {
+      const btn = container.querySelector('.rc-btn-toggle-bill-form');
+      expect(btn).not.toBeNull();
+      return btn;
+    });
+    fireEvent.click(toggleBtn);
+
+    const formSelects = container.querySelectorAll('.rc-billing-form select');
+    const appointmentSelect = formSelects[0];
+    await waitFor(() => {
+      expect(Array.from(appointmentSelect.options).some((opt) => opt.value === '12')).toBe(true);
+    });
+    fireEvent.change(appointmentSelect, { target: { value: '12' } });
+
+    await waitFor(() => {
+      expect(screen.getByText('Amoxicillin 500mg')).toBeInTheDocument();
+    });
+    expect(container.querySelector('.rc-service-total-row').textContent).toContain('450.00');
+
+    const paymentModeSelect = formSelects[1];
+    fireEvent.change(paymentModeSelect, { target: { value: 'Cashfree' } });
+
+    const submitBtn = screen.getByRole('button', { name: /Submit/i });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(postedPharmacyPayload).not.toBeNull();
+    });
+    expect(postedPharmacyPayload.paymentMode).toBe('Cashfree');
+    expect(postedPharmacyPayload.billingType).toBe('Pharmacy');
+
+    const dialog = await screen.findByRole('dialog', { name: /Invoice payment/i });
+    expect(within(dialog).getByText('BILL-1018')).toBeInTheDocument();
+    expect(await within(dialog).findByText(/CASHFREE TEST/i)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(dialog).getByText(/Pay Full \(₹450\.00\)/i)).toBeInTheDocument();
+    });
+    expect(window.open).not.toHaveBeenCalled();
+    window.history.pushState({}, '', '/');
+  });
 });

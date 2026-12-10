@@ -257,6 +257,7 @@ export const registerAdmin = (body) => paymentApi('POST auth/admin/register', { 
 export const verifyAdminRegistrationOtp = (body) => paymentApi('POST auth/admin/verify-otp', { body });
 export const resendAdminRegistrationOtp = (body) => paymentApi('POST auth/admin/resend-otp', { body });
 export const createHospitalPaymentOrder = (body) => paymentApi('POST hospital-payments/orders', { body });
+export const fetchHospitalPaymentGatewayStatus = () => paymentApi('GET hospital-payments/gateway-status');
 export const fetchHospitalPaymentOrder = (localOrderId) => paymentApi('GET hospital-payments/orders/{localOrderId}', { params: { localOrderId } });
 export const fetchHospitalBillingOrders = (billingId) => paymentApi('GET hospital-payments/bills/{billingId}/orders', { params: { billingId } });
 export const cancelHospitalPaymentOrder = (localOrderId) => paymentApi('POST hospital-payments/orders/{localOrderId}/cancel', { params: { localOrderId } });
