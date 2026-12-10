@@ -605,3 +605,76 @@ select.op-form-select {
   .invoice-checkout-totals strong { font-size: 16px; }
   .invoice-checkout-body { padding: 20px 18px; }
 }
+
+/* Keep the checkout above the reception shell and the QR visible as one square. */
+.invoice-checkout-overlay {
+  z-index: 2147483000;
+  align-items: center;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.invoice-checkout-card {
+  width: min(100%, 828px) !important;
+  max-width: 828px;
+  min-height: 0;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+}
+
+.invoice-checkout-header,
+.invoice-checkout-body {
+  min-width: 0;
+}
+
+.invoice-checkout-body {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.invoice-checkout-qr {
+  width: min(100%, 280px, 38dvh);
+  height: auto;
+  aspect-ratio: 1;
+  padding: 16px;
+  border-radius: 24px;
+  flex: 0 0 auto;
+}
+
+.invoice-checkout-qr img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+@media (max-width: 650px) {
+  .invoice-checkout-card {
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .invoice-checkout-totals {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .invoice-checkout-totals > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .invoice-checkout-totals span {
+    margin: 0;
+  }
+
+  .invoice-checkout-qr {
+    width: min(100%, 240px, 34dvh);
+    padding: 12px;
+  }
+}

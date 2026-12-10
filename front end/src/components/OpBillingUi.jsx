@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   QrCode, Landmark, CreditCard, RefreshCw,
   Calendar,
@@ -595,7 +596,7 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
   const reservedAmount = Number(billingOrders?.reservedAmount ?? 0);
   const reservedPaymentLinkAmount = Number(billingOrders?.reservedPaymentLinkAmount ?? 0);
   const image = order?.kind === 'qr' ? qrImageSource(order.response) : '';
-  return <div className="invoice-checkout-overlay" role="dialog" aria-modal="true" aria-label="Invoice payment" onKeyDown={event => {
+  return createPortal(<div className="invoice-checkout-overlay" role="dialog" aria-modal="true" aria-label="Invoice payment" onKeyDown={event => {
     if (event.key === 'Escape' && !busy) onClose?.();
     if (event.key === 'Tab') {
       const items = [...event.currentTarget.querySelectorAll('button:not(:disabled), input:not(:disabled), summary, a[href]')];
@@ -640,5 +641,5 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
         {instructions?.terms && <details className="invoice-checkout-terms"><summary>Payment terms</summary><p>{instructions.terms}</p></details>}{instructions?.footerText && <footer className="invoice-checkout-footer">{instructions.footerText}</footer>}
       </div>
     </section>
-  </div>;
+  </div>, document.body);
 }
