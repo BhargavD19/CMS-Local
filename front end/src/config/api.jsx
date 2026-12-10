@@ -423,11 +423,16 @@ export const createApiFetch = (fetchImpl, context = globalThis.window) => {
     const controller = !["GET", "HEAD"].includes(method) ? new AbortController() : null;
     const signal = init.signal || request?.signal;
     const abort = () => controller?.abort(signal?.reason);
+    const timeoutMs =
+      relativePath === "/api/pharmacy/medicines/import" ||
+      (typeof FormData !== "undefined" && init.body instanceof FormData)
+        ? 120000
+        : 20000;
     let timeout;
     if (controller) {
       if (signal?.aborted) abort();
       else signal?.addEventListener("abort", abort, { once: true });
-      timeout = context.setTimeout(() => controller.abort(new Error("Request timed out. Check its status before retrying.")), 20000);
+      timeout = context.setTimeout(() => controller.abort(new Error("Request timed out. Check its status before retrying.")), timeoutMs);
     }
     // Do not reuse completed responses: payment/status reads must remain current.
     return Promise.resolve().then(() => coordinatedFetch(input, {
