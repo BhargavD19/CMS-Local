@@ -361,6 +361,7 @@ public class ConsultationController : ControllerBase
         };
 
         var diagnosisData = await _context.DoctorDiagnoses
+            .AsNoTracking()
             .Where(x =>
                 x.DoctorId == doctorId &&
                 x.HospitalId == hospitalId)
@@ -491,6 +492,7 @@ public class ConsultationController : ControllerBase
         var doctorId = GetDoctorId();
 
         var query = _context.Consultations
+            .AsNoTracking()
             .Where(x => x.HospitalId == hospitalId);
 
         // =================================================
@@ -502,8 +504,7 @@ public class ConsultationController : ControllerBase
                 x.Appointment.DoctorId == doctorId);
         }
 
-        var consultations = await query
-            .OrderByDescending(x => x.CreatedAt)
+        var consultations = (await query
             .Select(x => new
             {
                 x.Id,
@@ -515,7 +516,9 @@ public class ConsultationController : ControllerBase
                 appointmentStatus = x.Appointment.Status,
                 createdAt = x.CreatedAt
             })
-            .ToListAsync();
+            .ToListAsync())
+            .OrderByDescending(x => x.createdAt)
+            .ToList();
 
         return Ok(consultations);
     }

@@ -28,7 +28,8 @@ public interface IAppointmentService
 
     Task<List<AppointmentResponseDto>>
         GetAllAsync(
-            int hospitalId
+            int hospitalId,
+            int? doctorId = null
         );
 
     // =====================================================

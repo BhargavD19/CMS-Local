@@ -576,7 +576,7 @@ app.Use(async (httpContext, next) =>
     var db = httpContext.RequestServices.GetRequiredService<AppDbContext>();
     var account = await db.Users.AsNoTracking()
         .Where(x => x.Id == currentUserId)
-        .Select(x => new { x.IsActive, x.MustChangePassword })
+        .Select(x => new { x.IsActive, x.MustChangePassword, x.Role, x.HospitalId, x.BranchId, x.EmailVerified })
         .FirstOrDefaultAsync();
 
     if (account == null || !account.IsActive)
@@ -588,6 +588,14 @@ app.Use(async (httpContext, next) =>
         });
         return;
     }
+
+    httpContext.Items["__VerifiedUserTuple"] = ValueTuple.Create(
+        account.Role,
+        account.IsActive,
+        account.HospitalId,
+        account.BranchId,
+        account.EmailVerified,
+        account.MustChangePassword);
 
     // SuperAdmin retains the configured fixed password; other users must
     // complete their first-login password change before accessing APIs.
@@ -637,10 +645,21 @@ app.Use(async (httpContext, next) =>
     }
 
     var db = httpContext.RequestServices.GetRequiredService<AppDbContext>();
-    var account = await db.Users.AsNoTracking()
-        .Where(x => x.Id == userId)
-        .Select(x => new { x.Id, x.Role, x.IsActive, x.HospitalId, x.EmailVerified, x.MustChangePassword })
-        .FirstOrDefaultAsync();
+    var account = httpContext.Items["__VerifiedUserTuple"] is ValueTuple<string, bool, int?, int?, bool, bool> cachedUser
+        ? new
+        {
+            Id = userId,
+            Role = cachedUser.Item1,
+            IsActive = cachedUser.Item2,
+            HospitalId = cachedUser.Item3,
+            BranchId = cachedUser.Item4,
+            EmailVerified = cachedUser.Item5,
+            MustChangePassword = cachedUser.Item6
+        }
+        : await db.Users.AsNoTracking()
+            .Where(x => x.Id == userId)
+            .Select(x => new { x.Id, x.Role, x.IsActive, x.HospitalId, x.BranchId, x.EmailVerified, x.MustChangePassword })
+            .FirstOrDefaultAsync();
 
     if (account == null || !account.IsActive)
     {
@@ -778,6 +797,8 @@ app.Use(async (httpContext, next) =>
         await httpContext.Response.WriteAsJsonAsync(new { message = "CMS module is not included in this subscription." });
         return;
     }
+
+    httpContext.Items["__VerifiedSubIncludesLab"] = subscription.IncludesLab;
 
     // Explicit prefixes here are a defense-in-depth check, not a complete
     // module inventory. Apply authorization policies to every Lab/Pharmacy

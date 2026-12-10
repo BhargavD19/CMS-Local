@@ -248,23 +248,9 @@ public class AppointmentController
         var data =
             await _appointmentService
                 .GetAllAsync(
-                    hospitalId
+                    hospitalId,
+                    role == "Doctor" ? doctorId : null
                 );
-
-        // =========================================
-        // DOCTOR ONLY HIS APPOINTMENTS
-        // =========================================
-
-        if (role == "Doctor")
-        {
-            data =
-                data.Where(x =>
-                    x.DoctorId ==
-                    doctorId
-                )
-
-                .ToList();
-        }
 
         return Ok(data);
     }

@@ -7,7 +7,10 @@ import { apiUrl } from '../config/api';
 import { recordAuditLog } from '../pages/SUPERADMIN/superAdminApi';
 import { useToast } from '../components/ToastProvider';
 import { validateGmail } from '../utils/validation';
-import { syncAdminRoleMatrixFromBackend } from '../utils/rolePermissions';
+import {
+  seedRolePermissionsFromLogin,
+  syncAdminRoleMatrixFromBackend,
+} from '../utils/rolePermissions';
 import { getAdminSubscriptionDestination } from '../utils/subscriptionFlow';
 import ThemePicker from '../components/ThemePicker';
 const EyeIcon = () => (
@@ -348,7 +351,7 @@ const AdminLogin = () => {
 
         data = await readJson(response);
 
-        if (response.ok || response.status >= 500) {
+        if (response.ok || response.status === 401 || response.status === 403 || response.status >= 500) {
           break;
         }
       }
@@ -528,33 +531,71 @@ const AdminLogin = () => {
       }
 
       if (normalizedRole === 'doctor') {
+        const doctorIdValue = String(authData.doctorId || authData.DoctorId || getClaim(claims, 'DoctorId', 'doctorId') || '');
         setSessionItem('doctorToken', token);
         setSessionItem('doctorRole', role);
         setSessionItem('doctorEmail', loginEmail);
         setSessionItem('doctorName', displayName);
-        setSessionItem('doctorId', String(authData.doctorId || authData.DoctorId || getClaim(claims, 'DoctorId', 'doctorId') || ''));
+        setSessionItem('doctorId', doctorIdValue);
+        if (branchId) setSessionItem('doctorBranchId', String(branchId));
+        if (branchName) setSessionItem('doctorBranchName', String(branchName));
+        seedRolePermissionsFromLogin(
+          {
+            id: accountUserId || doctorIdValue,
+            userId: accountUserId,
+            doctorId: doctorIdValue,
+            email: loginEmail,
+            name: displayName,
+            role: 'Doctor',
+          },
+          authData
+        );
         toast.success({ title: 'Login successful', description: 'Welcome back, Doctor!' });
         navigate('/doctor/dashboard', { replace: true });
         return;
       }
 
       if (normalizedRole === 'receptionist') {
+        const receptionistIdValue = String(authData.receptionistId || authData.ReceptionistId || getClaim(claims, 'ReceptionistId', 'receptionistId') || '');
         setSessionItem('receptionistToken', token);
         setSessionItem('receptionistRole', role);
         setSessionItem('receptionistEmail', loginEmail);
         setSessionItem('receptionistName', displayName);
-        setSessionItem('receptionistId', String(authData.receptionistId || authData.ReceptionistId || getClaim(claims, 'ReceptionistId', 'receptionistId') || ''));
+        setSessionItem('receptionistId', receptionistIdValue);
+        seedRolePermissionsFromLogin(
+          {
+            id: accountUserId || receptionistIdValue,
+            userId: accountUserId,
+            receptionistId: receptionistIdValue,
+            email: loginEmail,
+            name: displayName,
+            role: 'Receptionist',
+          },
+          authData
+        );
         toast.success({ title: 'Login successful', description: 'Welcome back, Receptionist!' });
         navigate('/reception/dashboard', { replace: true });
         return;
       }
 
       if (normalizedRole === 'nurse') {
+        const nurseIdValue = String(authData.nurseId || getClaim(claims, 'NurseId') || '');
         setSessionItem('nurseToken', token);
         setSessionItem('nurseRole', role);
         setSessionItem('nurseEmail', loginEmail);
         setSessionItem('nurseName', displayName);
-        setSessionItem('nurseId', String(authData.nurseId || getClaim(claims, 'NurseId') || ''));
+        setSessionItem('nurseId', nurseIdValue);
+        seedRolePermissionsFromLogin(
+          {
+            id: accountUserId || nurseIdValue,
+            userId: accountUserId,
+            nurseId: nurseIdValue,
+            email: loginEmail,
+            name: displayName,
+            role: 'Nurse',
+          },
+          authData
+        );
         toast.success({ title: 'Login successful', description: 'Welcome back, Nurse!' });
         navigate('/nurse/dashboard', { replace: true });
         return;
