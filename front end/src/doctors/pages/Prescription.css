@@ -164,7 +164,7 @@
 /* ── Body ── */
 .rx-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.95fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
   align-items: start;
   width: 100%;
@@ -636,7 +636,9 @@
   min-width: 135px;
   max-width: 220px;
   max-height: 230px;
-  overflow-y: auto;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   z-index: 1000;
   background: #ffffff;
   border: 1.5px solid var(--theme-primary-glow);
@@ -644,6 +646,14 @@
   box-shadow: 0 14px 34px color-mix(in srgb, var(--theme-primary-dark) 16%, transparent), 0 2px 6px color-mix(in srgb, var(--theme-primary) 8%, transparent);
   padding: 4px;
   animation: rxDropdownSlideDown 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.rx-custom-dropdown-options {
+  min-height: 0;
+  max-height: 190px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 @keyframes rxDropdownSlideDown {
@@ -673,6 +683,20 @@
   text-align: left;
   transition: all 0.12s ease;
   box-sizing: border-box;
+}
+
+.rx-custom-dropdown-options > .rx-custom-dropdown-item {
+  box-sizing: border-box;
+  height: 34px;
+  min-height: 34px;
+  overflow: hidden;
+}
+
+.rx-custom-dropdown-options > .rx-custom-dropdown-item > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .rx-custom-dropdown-item:hover {
@@ -910,6 +934,76 @@
   backdrop-filter: blur(12px);
   min-width: 0;
   overflow: hidden;
+}
+
+.rx-preview-panel {
+  width: 100%;
+}
+
+.rx-preview-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  overflow: auto;
+  background: rgba(15, 23, 42, 0.58);
+  box-sizing: border-box;
+}
+
+.rx-preview-dialog {
+  width: min(850px, calc(100vw - 32px)) !important;
+  height: 80dvh;
+  max-height: 80dvh !important;
+  overflow-x: hidden;
+  overflow-y: scroll !important;
+  padding: 20px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.28);
+  box-sizing: border-box;
+  scrollbar-gutter: stable;
+}
+
+.rx-preview-dialog::-webkit-scrollbar {
+  display: block !important;
+  width: 10px !important;
+  height: 10px !important;
+}
+
+.rx-preview-dialog::-webkit-scrollbar-thumb {
+  display: block !important;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  background: #94a3b8;
+}
+
+.rx-preview-dialog {
+  scrollbar-width: auto;
+  scrollbar-color: #94a3b8 #f1f5f9;
+}
+
+.rx-preview-close {
+  display: block;
+  margin: 0 0 12px auto;
+  padding: 9px 16px;
+  border: 1px solid var(--theme-primary-glow);
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--theme-primary) 0%, var(--theme-primary-dark) 100%);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rx-preview-close:hover {
+  filter: brightness(1.05);
+}
+
+.rx-actions-right {
+  flex-wrap: wrap;
 }
 
 .rx-preview-heading {
