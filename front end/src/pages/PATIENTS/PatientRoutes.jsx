@@ -101,10 +101,19 @@ const PATIENT_PASSWORD_REQUIREMENTS = [
 ];
 
 const logoutPatient = async (navigate) => {
-  const name = localStorage.getItem("patientName") || localStorage.getItem("patientEmail") || "Patient";
-  const role = localStorage.getItem("patientRole") || "Patient";
-  const ipAddress = localStorage.getItem("loginIpAddress") || "";
-  const email = localStorage.getItem("patientEmail") || "";
+  const patientToken =
+    sessionStorage.getItem("patientToken") ||
+    localStorage.getItem("patientToken") ||
+    sessionStorage.getItem("token") ||
+    localStorage.getItem("token") ||
+    "";
+
+  if (patientToken && typeof fetch === "function") {
+    fetch(apiUrl("Auth/logout"), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${patientToken}` },
+    }).catch(() => {});
+  }
 
   ["token", "userRole", "patientName", "patientId", "patientToken", "patientRole", "patientEmail"].forEach((key) =>
     localStorage.removeItem(key)
@@ -112,22 +121,6 @@ const logoutPatient = async (navigate) => {
   sessionStorage.clear();
   navigate("/login/patient", { replace: true });
   window.history.replaceState(null, document.title, "/login/patient");
-
-  window.setTimeout(() => {
-    import("../SUPERADMIN/superAdminApi").then(({ recordAuditLog }) =>
-      recordAuditLog({
-        userName: name,
-        user: name,
-        userEmail: email,
-        email,
-        action: `${name} logged out`,
-        systemAction: "Logout",
-        role,
-        ipAddress,
-        timestamp: new Date().toISOString(),
-      })
-    ).catch(() => {});
-  }, 0);
 };
 
 /* ----------------- Patient module (inlined) ----------------- */

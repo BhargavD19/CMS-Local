@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace AuthDemo.Controllers;
 
@@ -872,6 +874,52 @@ public class BillingController : ControllerBase
     }
 
     // =====================================================
+    // GET ACTIVE INVOICE PAYMENT INSTRUCTIONS
+    // GET /api/Billing/payment-instructions
+    // =====================================================
+
+    [HttpGet("payment-instructions")]
+    public async Task<IActionResult> GetPaymentInstructions()
+    {
+        var scopeError = ValidateScope();
+        if (scopeError != null) return scopeError;
+
+        var setting = await _context.InvoiceSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.HospitalId == HospitalId);
+
+        JsonNode? paymentInstructions = null;
+        if (!string.IsNullOrWhiteSpace(setting?.InvoiceTemplate))
+        {
+            try
+            {
+                var templateNode = JsonNode.Parse(setting.InvoiceTemplate);
+                if (templateNode is JsonObject templateObj &&
+                    templateObj.TryGetPropertyValue("paymentInstructions", out var activeNode) &&
+                    activeNode is JsonObject activeObj)
+                {
+                    var sanitized = activeObj.DeepClone().AsObject();
+                    // Keep bank proof documents restricted to Admin settings.
+                    sanitized.Remove("bankProof");
+                    paymentInstructions = sanitized;
+                }
+            }
+            catch (JsonException)
+            {
+                // Older settings store a template preset name (e.g. "Professional") rather than JSON.
+            }
+        }
+
+        return Ok(new
+        {
+            exists = setting != null,
+            hospitalId = HospitalId,
+            footerNote = setting?.FooterNote ?? string.Empty,
+            paymentInstructions
+        });
+    }
+
+    // =====================================================
     // GET BILL BY ID
     // =====================================================
 
@@ -1366,6 +1414,25 @@ public class BillingController : ControllerBase
                 totalAmount =
                     x.TotalAmount,
 
+                paidAmount = _context.BillingPaymentTransactions
+                    .Where(t => t.BillingId == x.Id && t.HospitalId == HospitalId && t.Status == "Paid")
+                    .Sum(t => (decimal?)t.Amount) ?? 0m,
+
+                refundedAmount = _context.HospitalPaymentRefunds
+                    .Where(r => r.BillingId == x.Id && r.HospitalId == HospitalId && (r.Status == "processed" || r.Status == "SUCCESS"))
+                    .Sum(r => (decimal?)r.Amount) ?? 0m,
+
+                outstandingAmount = x.TotalAmount
+                    - (_context.BillingPaymentTransactions
+                        .Where(t => t.BillingId == x.Id && t.HospitalId == HospitalId && t.Status == "Paid")
+                        .Sum(t => (decimal?)t.Amount) ?? 0m)
+                    + (_context.HospitalPaymentRefunds
+                        .Where(r => r.BillingId == x.Id && r.HospitalId == HospitalId && (r.Status == "processed" || r.Status == "SUCCESS"))
+                        .Sum(r => (decimal?)r.Amount) ?? 0m)
+                    + (_context.HospitalPaymentDisputes
+                        .Where(d => d.HospitalId == HospitalId && d.Transaction.BillingId == x.Id && d.Status == "Lost")
+                        .Sum(d => (decimal?)d.Amount) ?? 0m),
+
                 paymentMode =
                     x.PaymentMode,
 
@@ -1578,6 +1645,25 @@ public class BillingController : ControllerBase
 
                 totalAmount =
                     x.TotalAmount,
+
+                paidAmount = _context.BillingPaymentTransactions
+                    .Where(t => t.BillingId == x.Id && t.HospitalId == HospitalId && t.Status == "Paid")
+                    .Sum(t => (decimal?)t.Amount) ?? 0m,
+
+                refundedAmount = _context.HospitalPaymentRefunds
+                    .Where(r => r.BillingId == x.Id && r.HospitalId == HospitalId && (r.Status == "processed" || r.Status == "SUCCESS"))
+                    .Sum(r => (decimal?)r.Amount) ?? 0m,
+
+                outstandingAmount = x.TotalAmount
+                    - (_context.BillingPaymentTransactions
+                        .Where(t => t.BillingId == x.Id && t.HospitalId == HospitalId && t.Status == "Paid")
+                        .Sum(t => (decimal?)t.Amount) ?? 0m)
+                    + (_context.HospitalPaymentRefunds
+                        .Where(r => r.BillingId == x.Id && r.HospitalId == HospitalId && (r.Status == "processed" || r.Status == "SUCCESS"))
+                        .Sum(r => (decimal?)r.Amount) ?? 0m)
+                    + (_context.HospitalPaymentDisputes
+                        .Where(d => d.HospitalId == HospitalId && d.Transaction.BillingId == x.Id && d.Status == "Lost")
+                        .Sum(d => (decimal?)d.Amount) ?? 0m),
 
                 paymentMode =
                     x.PaymentMode,

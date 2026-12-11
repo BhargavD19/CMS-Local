@@ -4,7 +4,6 @@ import { X } from 'lucide-react';
 import clinicBg from '../assests/clinic-bg.jpg';
 import './styles/Auth.css';
 import { apiUrl } from '../config/api';
-import { recordAuditLog } from '../pages/SUPERADMIN/superAdminApi';
 import { useToast } from '../components/ToastProvider';
 import { validateGmail } from '../utils/validation';
 import {
@@ -497,28 +496,16 @@ const AdminLogin = () => {
         localStorage.removeItem('rememberedEmail');
         localStorage.setItem('rememberMe', 'false');
       }
-      const auditPayload = {
-        userName: displayName,
-        user: displayName,
-        userEmail: loginEmail,
-        email: loginEmail,
-        action: `${displayName} logged in`,
-        systemAction: 'Login',
-        isLoginActivity: true,
-        role,
-        ipAddress: loginIp,
-        timestamp: new Date().toISOString(),
-      };
-      window.setTimeout(() => {
-        recordAuditLog(auditPayload).catch(() => {});
-        if (!loginIp) {
+      // AuthService.LoginAsync already records the authoritative login AuditLog entry on the server.
+      if (!loginIp) {
+        window.setTimeout(() => {
           fetchPublicIp()
             .then((ipAddress) => {
               if (ipAddress) localStorage.setItem('loginIpAddress', ipAddress);
             })
             .catch(() => {});
-        }
-      }, 0);
+        }, 0);
+      }
 
       if (normalizedRole === 'superadmin') {
         setSessionItem('adminToken', token);

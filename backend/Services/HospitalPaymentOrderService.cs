@@ -923,6 +923,68 @@ public sealed class HospitalPaymentOrderService
     }
 
     /// <summary>
+    /// Returns non-secret Cashfree gateway availability and dynamic payment mode metadata
+    /// for the hospital's billing staff.
+    /// </summary>
+    public async Task<IActionResult> GetGatewayStatusAsync(
+        int hospitalId, CancellationToken ct = default)
+    {
+        if (hospitalId <= 0)
+            return new ForbidResult();
+
+        var merchant = await _db.HospitalMerchantSettings
+            .AsNoTracking()
+            .SingleOrDefaultAsync(x => x.HospitalId == hospitalId, ct);
+
+        bool merchantReady = merchant != null &&
+            merchant.IsEnabled &&
+            merchant.IsCredentialVerified &&
+            merchant.Provider == "Cashfree" &&
+            PaymentModePolicy.IsValidMode(merchant.Mode) &&
+            IsFinancialEnvironmentAllowed(merchant.Mode) &&
+            (merchant.Mode != "Live" ||
+             (merchant.KycStatus == "Approved" && !string.IsNullOrWhiteSpace(merchant.ProviderMerchantAccountId)));
+
+        bool credentialReady = false;
+        if (merchantReady && merchant != null)
+        {
+            var credential = await _db.CashfreeMerchantCredentials
+                .AsNoTracking()
+                .SingleOrDefaultAsync(x =>
+                    x.MerchantType == "Hospital" &&
+                    x.HospitalId == hospitalId &&
+                    x.Mode == merchant.Mode &&
+                    x.IsActive && x.IsVerified && x.RetiredAt == null, ct);
+
+            credentialReady = credential != null &&
+                credential.HasStoredCredentials() &&
+                PaymentModePolicy.IsModeAllowed(merchant.Mode, credential.Mode) &&
+                credential.CanUseForNewPayments("Hospital", hospitalId, merchant.Mode);
+        }
+
+        bool enabled = merchantReady && credentialReady;
+        bool paymentLinksEnabled = enabled &&
+            (_configuration?.GetValue<bool>("Payments:HospitalPaymentLinks:Enabled") ?? false);
+
+        var supportedMethods = enabled
+            ? (paymentLinksEnabled
+                ? new[] { "qr", "card", "netbanking", "payment_link" }
+                : new[] { "qr", "card", "netbanking" })
+            : Array.Empty<string>();
+
+        return new OkObjectResult(new
+        {
+            enabled,
+            provider = "Cashfree",
+            mode = merchant?.Mode,
+            isSandbox = string.Equals(merchant?.Mode, PaymentModePolicy.TestMode, StringComparison.OrdinalIgnoreCase),
+            paymentLinksEnabled,
+            supportedMethods,
+            appliesToBillingTypes = new[] { "OP", "Lab", "Pharmacy" }
+        });
+    }
+
+    /// <summary>
     /// Lists active non-terminal orders and current reservation balances for a billing invoice.
     /// </summary>
     public async Task<IActionResult> GetBillingOrdersAsync(

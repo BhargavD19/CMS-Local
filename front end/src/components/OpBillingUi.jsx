@@ -5,8 +5,11 @@ import {
   Calendar,
   CalendarDays,
   CheckCircle,
+  Copy,
+  ExternalLink,
   Eye,
   History,
+  Link2,
   Printer,
   X,
 } from "lucide-react";
@@ -16,12 +19,16 @@ import { getDesktopPaymentEnvironment } from "../utils/desktopPaymentEnvironment
 import "./OpBillingUi.css";
 import {
   createHospitalPaymentOrder,
+  fetchHospitalPaymentGatewayStatus,
   verifyHospitalPayment,
   fetchHospitalPaymentOrder,
   fetchHospitalBillingOrders,
   cancelHospitalPaymentOrder,
   createHospitalQr,
   reconcileHospitalQrOrder,
+  createHospitalPaymentLink,
+  reconcileHospitalPaymentLink,
+  revokeHospitalPaymentLink,
   fetchInvoiceForCheckout,
   loadInvoicePaymentSettings,
   readInvoicePaymentTemplate,
@@ -203,6 +210,7 @@ export const PaymentModeDiscountRow = ({
           onChange={(e) => onPaymentModeChange && onPaymentModeChange(e.target.value)}
           className="op-form-select"
         >
+          <option value="Cashfree">Cashfree (UPI / Card / NetBanking)</option>
           <option value="UPI">UPI</option>
           <option value="Cash">Cash</option>
           <option value="Card">Card</option>
@@ -371,11 +379,20 @@ const qrImageSource = response => {
   return '';
 };
 
-export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = true }) {
+const normalizeCheckoutMethod = (value) => {
+  const key = String(value || '').trim().toLowerCase();
+  if (key.includes('card')) return 'card';
+  if (key.includes('bank') || key.includes('netbanking')) return 'bank';
+  if (key.includes('link')) return 'link';
+  return 'upi';
+};
+
+export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = true, initialMethod = 'upi' }) {
   const id = invoice?.billingId ?? invoice?.BillingId ?? invoice?.billId ?? invoice?.BillId ?? invoice?.invoiceId ?? invoice?.id ?? invoice?.Id;
   const [bill, setBill] = useState(invoice || {}), [ready, setReady] = useState(false);
-  const [amount, setAmount] = useState(''), [method, setMethod] = useState('upi');
+  const [amount, setAmount] = useState(''), [method, setMethod] = useState(() => normalizeCheckoutMethod(initialMethod));
   const [instructions, setInstructions] = useState(null), [instructionError, setInstructionError] = useState('');
+  const [gatewayStatus, setGatewayStatus] = useState(null);
   const [order, setOrder] = useState(null), [billingOrders, setBillingOrders] = useState(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const lock = useRef(false), attempts = useRef({}), callback = useRef(onUpdated), closeCallback = useRef(onClose), lastPaid = useRef(0);
@@ -412,8 +429,17 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
       lastPaid.current = figures.paid;
       setReady(true);
     });
-    loadInvoicePaymentSettings()
-      .then(settings => { if (active) setInstructions(settings.active); })
+    if (typeof fetchHospitalPaymentGatewayStatus === 'function') {
+      Promise.resolve(fetchHospitalPaymentGatewayStatus())
+        .then(statusResponse => {
+          if (!active || !statusResponse) return;
+          const status = unwrapPaymentData(statusResponse);
+          if (status && typeof status === 'object' && 'enabled' in status) setGatewayStatus(status);
+        })
+        .catch(() => {});
+    }
+    loadInvoicePaymentSettings({ activeOnly: true })
+      .then(settings => { if (active && settings?.active) setInstructions(settings.active); })
       .catch(failure => {
         if (!active) return;
         if (failure?.status === 401 || failure?.status === 403 || failure?.status === 404) return;
@@ -439,7 +465,8 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
     return fresh;
   };
   useEffect(() => {
-    if (!order?.localOrderId || !ready) return undefined;
+    const activeTrackingId = order?.kind === 'link' ? order?.paymentLinkId : order?.localOrderId;
+    if (!activeTrackingId || !ready) return undefined;
     let stopped = false, running = false, count = 0;
     const pollMs = order.kind === 'qr' ? 3000 : 5000;
     const maxPolls = order.kind === 'qr' ? 100 : 60;
@@ -453,7 +480,9 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
         const state = unwrapPaymentData(
           order.kind === 'qr'
             ? await reconcileHospitalQrOrder(order.localOrderId, { waitForPayment: true })
-            : await fetchHospitalPaymentOrder(order.localOrderId)
+            : order.kind === 'link'
+              ? await reconcileHospitalPaymentLink(order.paymentLinkId)
+              : await fetchHospitalPaymentOrder(order.localOrderId)
         );
         if (stopped) return;
         const status = String(state?.paymentStatus ?? state?.status ?? state?.orderStatus ?? '').toLowerCase();
@@ -490,7 +519,7 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
       if (typeof window !== 'undefined') window.removeEventListener('focus', onFocusOrVisible);
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
-  }, [order?.localOrderId, order?.kind, ready]);
+  }, [order?.localOrderId, order?.paymentLinkId, order?.kind, ready]);
   const execute = async action => {
     if (lock.current) return; lock.current = true; setBusy(true); setError(''); setNotice('');
     try { await action(); } catch (failure) { setError(failure.message || 'Payment could not be completed.'); if (failure?.status === 409 || failure?.status === 502) await loadOrders(); }
@@ -498,11 +527,12 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
   };
   const create = () => execute(async () => {
     if (!ready || !canPay) throw new Error('You cannot initiate payment for this invoice.');
+    if (gatewayStatus?.enabled === false) throw new Error('Cashfree gateway is disabled or credentials are not verified for this hospital.');
     const selectedAmount = paymentAmount(amount);
     const fresh = await refreshInvoice(); const outstanding = checkoutAmounts(fresh).balance;
     if (outstanding === 0) return;
     if (selectedAmount > outstanding) throw new Error('The amount exceeds the current invoice balance.');
-    const kind = method === 'upi' ? 'qr' : 'checkout';
+    const kind = method === 'upi' ? 'qr' : method === 'link' ? 'link' : 'checkout';
     const qrEnvironment = kind === 'qr' ? getDesktopPaymentEnvironment() : null;
     if (kind === 'qr' && !qrEnvironment) {
       throw new Error('Dynamic UPI QR generation requires a supported desktop browser and operating system.');
@@ -513,7 +543,18 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
     if (order?.kind === 'checkout' && order.response) attempt.response = order.response;
     if (!attempt.response) {
       try {
-        attempt.response = await (kind === 'qr' ? createHospitalQr : createHospitalPaymentOrder)({ billingId: Number(id), amount: selectedAmount, idempotencyKey: attempt.key, ...(kind === 'qr' ? qrEnvironment : {}) });
+        if (kind === 'link') {
+          const invoiceLabel = bill.invoiceNumber || bill.invoiceNo || bill.billNumber || `BILL-${id}`;
+          attempt.response = await createHospitalPaymentLink({
+            billingId: Number(id),
+            amount: selectedAmount,
+            idempotencyKey: attempt.key,
+            expiryHours: 24,
+            purpose: `${bill.billingType || 'Hospital'} invoice ${invoiceLabel}`.slice(0, 300),
+          });
+        } else {
+          attempt.response = await (kind === 'qr' ? createHospitalQr : createHospitalPaymentOrder)({ billingId: Number(id), amount: selectedAmount, idempotencyKey: attempt.key, ...(kind === 'qr' ? qrEnvironment : {}) });
+        }
       } catch (failure) {
         if (kind === 'qr') {
           delete attempts.current[fingerprint];
@@ -527,6 +568,15 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
       }
     }
     const response = readOrderResponse(attempt.response);
+    if (kind === 'link') {
+      const paymentLinkId = response?.paymentLinkId ?? response?.id;
+      const paymentLinkUrl = response?.paymentLinkUrl ?? response?.linkUrl ?? '';
+      if (!paymentLinkId) throw new Error('The backend did not return a payment link ID. Check invoice status before trying again.');
+      setOrder({ kind: 'link', paymentLinkId, linkUrl: paymentLinkUrl, response: attempt.response, amount: selectedAmount });
+      await loadOrders();
+      setNotice('Cashfree payment link created. Share it with the customer or verify after payment.');
+      return;
+    }
     const localOrderId = response?.localOrderId ?? response?.order?.localOrderId ?? response?.checkout?.localOrderId;
     if (!localOrderId) throw new Error('The backend did not return a local order ID. Check invoice status before trying again.');
     setOrder({ kind, localOrderId, response: attempt.response, amount: selectedAmount });
@@ -552,7 +602,18 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
     if (checkoutAmounts(fresh).balance > 0) setNotice('Latest invoice status loaded. Only verified payments are included.');
     return true;
   };
+  const verifyLinkAttempt = async (paymentLinkId) => {
+    const state = unwrapPaymentData(await reconcileHospitalPaymentLink(paymentLinkId));
+    const fresh = await refreshInvoice();
+    if (checkoutAmounts(fresh).balance > 0 && !state?.paymentConfirmed) {
+      setNotice('No completed payment found for this Cashfree payment link yet. Share the link or cancel it to release the reserved balance.');
+    }
+  };
   const check = () => execute(async () => {
+    if (order?.kind === 'link' && order?.paymentLinkId) {
+      await verifyLinkAttempt(order.paymentLinkId);
+      return;
+    }
     const target = order?.localOrderId
       ? { localOrderId: order.localOrderId, isQrOrder: order.kind === 'qr' }
       : activePendingOrders.length === 1 && activePendingOrders[0].canVerify
@@ -566,6 +627,10 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
       );
       return;
     }
+    if (activePendingLinks.length === 1 && activePendingLinks[0].canReconcile) {
+      await verifyLinkAttempt(activePendingLinks[0].paymentLinkId);
+      return;
+    }
     const fresh = await refreshInvoice();
     if (checkoutAmounts(fresh).balance > 0) setNotice('Latest invoice status loaded. Only verified payments are included.');
   });
@@ -576,7 +641,7 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
   ));
   const resumeExistingOrder = item => execute(async () => {
     if (!canPay || !item.canResumeCheckout || !item.paymentSessionId) throw new Error('This payment request cannot be resumed.');
-    setMethod(current => current === 'upi' ? 'card' : current);
+    setMethod(current => ['upi', 'link'].includes(current) ? 'card' : current);
     setOrder({ kind: 'checkout', localOrderId: item.localOrderId, response: item, amount: item.amount });
     await runVerifiedCheckout({ response: item, verify: () => verifyHospitalPayment({ localOrderId: item.localOrderId }) });
     const verified = checkoutAmounts(await refreshInvoice());
@@ -592,10 +657,36 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
     setAmount(figures.balance.toFixed(2));
     setNotice('Unpaid payment request cancelled. You can now generate a UPI QR or choose another payment method.');
   });
+  const cancelExistingLink = item => execute(async () => {
+    if (!canPay) throw new Error('You cannot cancel payment links for this invoice.');
+    await revokeHospitalPaymentLink(item.paymentLinkId);
+    attempts.current = {};
+    if (String(order?.paymentLinkId) === String(item.paymentLinkId)) setOrder(null);
+    const fresh = await refreshInvoice();
+    const figures = checkoutAmounts(fresh);
+    setAmount(figures.balance.toFixed(2));
+    setNotice('Payment link revoked. You can now choose another Cashfree payment method.');
+  });
+  const copyLinkUrl = async (url) => {
+    if (!url) return;
+    try {
+      if (navigator?.clipboard?.writeText) await navigator.clipboard.writeText(url);
+      setNotice('Payment link copied.');
+    } catch {
+      setNotice('Copy the link manually: ' + url);
+    }
+  };
   const activePendingOrders = (billingOrders?.orders || []).filter(item => item.localOrderId !== order?.localOrderId);
+  const activePendingLinks = (billingOrders?.paymentLinks || []).filter(item => String(item.paymentLinkId) !== String(order?.paymentLinkId));
   const reservedAmount = Number(billingOrders?.reservedAmount ?? 0);
   const reservedPaymentLinkAmount = Number(billingOrders?.reservedPaymentLinkAmount ?? 0);
   const image = order?.kind === 'qr' ? qrImageSource(order.response) : '';
+  const tabs = [
+    ['upi', QrCode, 'Scan UPI QR'],
+    ['card', CreditCard, 'Credit / Debit Card'],
+    ['bank', Landmark, 'Internet Banking'],
+    ['link', Link2, 'Payment Link'],
+  ];
   return createPortal(<div className="invoice-checkout-overlay" role="dialog" aria-modal="true" aria-label="Invoice payment" onKeyDown={event => {
     if (event.key === 'Escape' && !busy) onClose?.();
     if (event.key === 'Tab') {
@@ -606,12 +697,25 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
     }
   }}>
     <section className="invoice-checkout-card">
-      <header className="invoice-checkout-header"><button type="button" className="invoice-checkout-close" aria-label="Close invoice payment" autoFocus onClick={onClose} disabled={busy}><X size={22} /></button><span className="invoice-checkout-eyebrow">INVOICE OUTSTANDING</span><span className={'invoice-checkout-badge ' + (balance === 0 && ready ? 'is-paid' : '')}>{balance === 0 && ready ? 'Paid' : paid > 0 ? 'Partially paid' : 'Sent'}</span><h2>{bill.invoiceNumber || bill.invoiceNo || bill.billNumber || invoice?.invoiceNo || invoice?.billNumber || 'Invoice #' + id}</h2><p>Customer: <strong>{bill.patientName || bill.customerName || invoice?.patientName || 'Patient'}</strong></p><div className="invoice-checkout-totals"><div><span>Total Amount</span><strong>{formatCurrency(total)}</strong></div><div><span>Total Paid</span><strong className="invoice-checkout-paid">{formatCurrency(paid)}</strong></div><div><span>Balance Due</span><strong>{formatCurrency(balance)}</strong></div></div></header>
+      <header className="invoice-checkout-header"><button type="button" className="invoice-checkout-close" aria-label="Close invoice payment" autoFocus onClick={onClose} disabled={busy}><X size={22} /></button><span className="invoice-checkout-eyebrow">INVOICE OUTSTANDING{gatewayStatus?.enabled ? ` · CASHFREE ${String(gatewayStatus.mode || 'TEST').toUpperCase()}` : ''}</span><span className={'invoice-checkout-badge ' + (balance === 0 && ready ? 'is-paid' : '')}>{balance === 0 && ready ? 'Paid' : paid > 0 ? 'Partially paid' : 'Sent'}</span><h2>{bill.invoiceNumber || bill.invoiceNo || bill.billNumber || invoice?.invoiceNo || invoice?.billNumber || 'Invoice #' + id}</h2><p>Customer: <strong>{bill.patientName || bill.customerName || invoice?.patientName || 'Patient'}</strong></p><div className="invoice-checkout-totals"><div><span>Total Amount</span><strong>{formatCurrency(total)}</strong></div><div><span>Total Paid</span><strong className="invoice-checkout-paid">{formatCurrency(paid)}</strong></div><div><span>Balance Due</span><strong>{formatCurrency(balance)}</strong></div></div></header>
       <div className="invoice-checkout-body">
         {!ready && !error && <p role="status">Loading current invoice balance...</p>}
+        {gatewayStatus?.enabled === false && <p role="alert" className="invoice-checkout-error">Cashfree gateway is currently disabled or unverified for this hospital. Ask an Admin to enable Cashfree settings.</p>}
         {balance > 0 && reservedPaymentLinkAmount > 0 && activePendingOrders.length === 0 && <div className="invoice-checkout-pending" role="region" aria-label="Pending payment links">
           <strong>Existing payment link reserving {formatCurrency(reservedPaymentLinkAmount)}</strong>
           <p>An active hosted Cashfree payment link is holding {formatCurrency(reservedPaymentLinkAmount)} on this invoice. Available unreserved balance: {formatCurrency(Number(billingOrders?.availableAmount ?? 0))}.</p>
+          {activePendingLinks.map(item => <div key={item.paymentLinkId} className="invoice-checkout-pending-item">
+            <div>
+              <strong>Payment Link #{item.paymentLinkId} · {formatCurrency(item.amount)}</strong>
+              <span>Status: {item.status}{item.isExpired ? ' (Expired)' : ''}</span>
+            </div>
+            <div className="invoice-checkout-pending-actions">
+              {item.paymentLinkUrl && <a className="invoice-checkout-link-anchor" href={item.paymentLinkUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} /> Open link</a>}
+              {item.paymentLinkUrl && <button type="button" disabled={busy} onClick={() => copyLinkUrl(item.paymentLinkUrl)}><Copy size={14} /> Copy link</button>}
+              {item.canReconcile && <button type="button" disabled={busy} onClick={() => execute(() => verifyLinkAttempt(item.paymentLinkId))}>Check link status</button>}
+              {item.canRevoke && <button type="button" className="is-danger" disabled={busy || !canPay} onClick={() => cancelExistingLink(item)}>Revoke payment link</button>}
+            </div>
+          </div>)}
         </div>}
         {balance > 0 && activePendingOrders.length > 0 && <div className="invoice-checkout-pending" role="region" aria-label="Pending payment requests">
           <strong>Existing payment request reserving {formatCurrency(reservedAmount)}</strong>
@@ -630,13 +734,15 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
         </div>}
         <label className="invoice-checkout-amount"><strong>Enter Amount to Pay (INR)</strong><span>You can pay the full amount or any partial amount up to {formatCurrency(balance)}.</span><input aria-label="Amount to pay" type="number" min="0.01" max={balance} step="0.01" value={amount} disabled={!ready || busy || !!order || balance === 0} onChange={event => setAmount(event.target.value)} /></label>
         <div className="invoice-checkout-presets"><button type="button" disabled={busy || !!order || !balance} onClick={() => setAmount(balance.toFixed(2))}>Pay Full ({formatCurrency(balance)})</button><button type="button" disabled={busy || !!order || !balance} onClick={() => setAmount((Math.round(balance * 50) / 100).toFixed(2))}>Pay 50% ({formatCurrency(Math.round(balance * 50) / 100)})</button></div>
-        <div className="invoice-checkout-methods" role="tablist" aria-label="Invoice payment method">{[['upi',QrCode,'Scan UPI QR'],['card',CreditCard,'Credit / Debit Card'],['bank',Landmark,'Internet Banking']].map(([key,Icon,title]) => <button type="button" role="tab" key={key} aria-selected={method === key} disabled={busy || (!!order && (order.kind === 'qr') !== (key === 'upi')) || (key === 'bank' && instructions?.netBankingEnabled === false)} onClick={() => setMethod(key)}><Icon size={28} /><span>{title}</span></button>)}</div>
+        <div className="invoice-checkout-methods" role="tablist" aria-label="Invoice payment method">{tabs.map(([key, Icon, title]) => <button type="button" role="tab" key={key} aria-selected={method === key} disabled={busy || gatewayStatus?.enabled === false || (!!order && order.kind !== (key === 'upi' ? 'qr' : key === 'link' ? 'link' : 'checkout')) || (key === 'bank' && instructions?.netBankingEnabled === false) || (key === 'link' && gatewayStatus?.paymentLinksEnabled === false)} onClick={() => setMethod(key)}><Icon size={28} /><span>{title}</span></button>)}</div>
         <section className="invoice-checkout-method-panel" role="tabpanel">
           {order && readOrderResponse(order.response)?.mode && <p className="invoice-checkout-note">Payment environment: {readOrderResponse(order.response).mode}</p>}
-          {method === 'upi' ? <><h3>Scan QR Code with any UPI App</h3><p>Open Google Pay, PhonePe, Paytm, or CRED on your phone and scan the QR below to pay <strong>{formatCurrency(Number(amount) || 0)}</strong>.</p><div className="invoice-checkout-qr">{image ? <img src={image} alt={'Cashfree UPI QR for ' + formatCurrency(order.amount)} /> : <div><QrCode size={64} /><p>Generate a secure QR for this invoice amount.</p></div>}</div><h4>Scan with Google Pay, PhonePe, Paytm, or BHIM</h4>{instructions?.upiId && <p className="invoice-checkout-note">Merchant UPI reference: {instructions.upiId}</p>}</> : <><h3>{method === 'card' ? 'Pay securely by card' : 'Pay using internet banking'}</h3><p>{method === 'card' ? instructions?.cardInstructions || 'Continue to Cashfree and select Credit / Debit Card to complete payment.' : instructions?.netBankingInstructions || 'Continue to Cashfree, select your bank and authorise the payment.'}</p>{method === 'bank' && instructions?.netBankingBanks && <p>Bank information: {instructions.netBankingBanks}</p>}{method === 'bank' && instructions?.bankName && <div className="invoice-checkout-bank"><strong>Receiving account reference</strong><dl><dt>Account holder</dt><dd>{instructions.accountHolderName}</dd><dt>Bank</dt><dd>{instructions.bankName}</dd><dt>Account number</dt><dd>{instructions.accountNumber}</dd><dt>IFSC</dt><dd>{instructions.ifscCode}</dd>{instructions.branch && <><dt>Branch</dt><dd>{instructions.branch}</dd></>}</dl><p>Cashfree payments are verified automatically. A separate bank transfer requires billing staff to confirm receipt.</p></div>}<div className="invoice-checkout-gateway"><CreditCard size={40} /><strong>Secure checkout by Cashfree</strong><span>Your payment environment is selected by the hospital merchant configuration.</span></div></>}
-          {balance > 0 && <button className="invoice-checkout-pay" type="button" disabled={!canPay || !ready || busy || (method === 'upi' && !!order)} onClick={create}>{busy ? 'Processing...' : method === 'upi' ? order ? 'QR ready - awaiting payment' : 'Generate UPI QR' : 'Continue to Cashfree'}</button>}
+          {method === 'upi' ? <><h3>Scan QR Code with any UPI App</h3><p>Open Google Pay, PhonePe, Paytm, or CRED on your phone and scan the QR below to pay <strong>{formatCurrency(Number(amount) || 0)}</strong>.</p><div className="invoice-checkout-qr">{image ? <img src={image} alt={'Cashfree UPI QR for ' + formatCurrency(order.amount)} /> : <div><QrCode size={64} /><p>Generate a secure QR for this invoice amount.</p></div>}</div><h4>Scan with Google Pay, PhonePe, Paytm, or BHIM</h4>{instructions?.upiId && <p className="invoice-checkout-note">Merchant UPI reference: {instructions.upiId}</p>}</>
+            : method === 'link' ? <><h3>Hosted Cashfree Payment Link</h3><p>Generate a shareable payment link for <strong>{formatCurrency(Number(amount) || 0)}</strong> so the customer can pay via UPI, card, or net banking from their own device.</p>{order?.kind === 'link' && order.linkUrl ? <div className="invoice-checkout-gateway"><Link2 size={32} /><strong>Payment link ready (#{order.paymentLinkId})</strong><span style={{ wordBreak: 'break-all' }}>{order.linkUrl}</span><div className="invoice-checkout-pending-actions"><button type="button" disabled={busy} onClick={() => copyLinkUrl(order.linkUrl)}><Copy size={14} /> Copy link</button><a className="invoice-checkout-link-anchor" href={order.linkUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={14} /> Open checkout link</a></div></div> : <div className="invoice-checkout-gateway"><Link2 size={40} /><strong>Cashfree hosted link</strong><span>Available balance is reserved while the link remains active.</span></div>}</>
+            : <><h3>{method === 'card' ? 'Pay securely by card' : 'Pay using internet banking'}</h3><p>{method === 'card' ? instructions?.cardInstructions || 'Continue to Cashfree and select Credit / Debit Card to complete payment.' : instructions?.netBankingInstructions || 'Continue to Cashfree, select your bank and authorise the payment.'}</p>{method === 'bank' && instructions?.netBankingBanks && <p>Bank information: {instructions.netBankingBanks}</p>}{method === 'bank' && instructions?.bankName && <div className="invoice-checkout-bank"><strong>Receiving account reference</strong><dl><dt>Account holder</dt><dd>{instructions.accountHolderName}</dd><dt>Bank</dt><dd>{instructions.bankName}</dd><dt>Account number</dt><dd>{instructions.accountNumber}</dd><dt>IFSC</dt><dd>{instructions.ifscCode}</dd>{instructions.branch && <><dt>Branch</dt><dd>{instructions.branch}</dd></>}</dl><p>Cashfree payments are verified automatically. A separate bank transfer requires billing staff to confirm receipt.</p></div>}<div className="invoice-checkout-gateway"><CreditCard size={40} /><strong>Secure checkout by Cashfree</strong><span>Your payment environment is selected by the hospital merchant configuration.</span></div></>}
+          {balance > 0 && <button className="invoice-checkout-pay" type="button" disabled={!canPay || !ready || busy || gatewayStatus?.enabled === false || ((method === 'upi' || method === 'link') && !!order)} onClick={create}>{busy ? 'Processing...' : method === 'upi' ? order ? 'QR ready - awaiting payment' : 'Generate UPI QR' : method === 'link' ? order ? 'Payment link active - awaiting payment' : 'Generate Payment Link' : 'Continue to Cashfree'}</button>}
         </section>
-        <div className="invoice-checkout-status-actions"><button type="button" onClick={check} disabled={busy || !id}><RefreshCw size={16} />Refresh payment status</button>{order?.localOrderId && <button type="button" onClick={() => cancelExistingOrder({ localOrderId: order.localOrderId })} disabled={busy || !canPay}>Cancel unpaid request</button>}{order && <span>Amount locked to this payment request until allocation is confirmed.</span>}</div>
+        <div className="invoice-checkout-status-actions"><button type="button" onClick={check} disabled={busy || !id}><RefreshCw size={16} />Refresh payment status</button>{order?.localOrderId && <button type="button" onClick={() => cancelExistingOrder({ localOrderId: order.localOrderId })} disabled={busy || !canPay}>Cancel unpaid request</button>}{order?.paymentLinkId && <button type="button" onClick={() => cancelExistingLink({ paymentLinkId: order.paymentLinkId })} disabled={busy || !canPay}>Revoke payment link</button>}{order && <span>Amount locked to this payment request until allocation is confirmed.</span>}</div>
         {instructionError && <p className="invoice-checkout-note">{instructionError}</p>}{error && <p role="alert" className="invoice-checkout-error">{error}</p>}{notice && <p role="status" className="invoice-checkout-notice">{notice}</p>}
         {instructions?.terms && <details className="invoice-checkout-terms"><summary>Payment terms</summary><p>{instructions.terms}</p></details>}{instructions?.footerText && <footer className="invoice-checkout-footer">{instructions.footerText}</footer>}
       </div>

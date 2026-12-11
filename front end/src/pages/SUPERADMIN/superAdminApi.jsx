@@ -1,4 +1,4 @@
-import { apiUrl, cacheGlobalSettings, getApiSessionToken } from "../../config/api";
+import { apiUrl, cacheGlobalSettings, getApiSessionToken, readJwtClaims, readJwtRole } from "../../config/api";
 import { formatUtcDateTimeIST } from "../../utils/dateTimeFormat";
 import {
   getRevenueBreakdown as getSharedRevenueBreakdown,
@@ -2562,12 +2562,42 @@ export const deleteNotification = async (id) => {
   }
 };
 
-const getCurrentSessionRole = () =>
-  localStorage.getItem("adminRole") ||
-  localStorage.getItem("doctorRole") ||
-  localStorage.getItem("receptionistRole") ||
-  localStorage.getItem("userRole") ||
+const getSessionStorageOrLocal = (key) =>
+  (typeof sessionStorage !== "undefined" ? sessionStorage.getItem(key) : null) ||
+  (typeof localStorage !== "undefined" ? localStorage.getItem(key) : null) ||
   "";
+
+const getCurrentSessionRole = () =>
+  getSessionStorageOrLocal("superAdminRole") ||
+  getSessionStorageOrLocal("adminRole") ||
+  getSessionStorageOrLocal("doctorRole") ||
+  getSessionStorageOrLocal("receptionistRole") ||
+  getSessionStorageOrLocal("pharmacistRole") ||
+  getSessionStorageOrLocal("nurseRole") ||
+  getSessionStorageOrLocal("labRole") ||
+  getSessionStorageOrLocal("patientRole") ||
+  getSessionStorageOrLocal("userRole") ||
+  "";
+
+const canWriteRemoteAuditLog = () => {
+  const token = getModuleAuthToken();
+  if (!token) return false;
+
+  const parts = String(token).split(".");
+  if (parts.length === 3) {
+    const claims = readJwtClaims(token);
+    if (!claims) return false;
+    const role = readJwtRole(claims);
+    if (role === "superadmin") return true;
+    if (role === "admin") {
+      return Boolean(claims?.HospitalId || claims?.hospitalId);
+    }
+    return false;
+  }
+
+  const storedRole = normalizeString(getCurrentSessionRole()).replace(/[^a-z0-9]/g, "");
+  return storedRole === "admin" || storedRole === "superadmin";
+};
 
 const buildAuditLogPayload = (log = {}) => {
   const timestamp = pick(log, ["timestamp", "createdAt", "date"], new Date().toISOString());
@@ -2597,6 +2627,14 @@ export const recordAuditLog = async (log) => {
     ...log,
     ipAddress: pick(log, AUDIT_IP_KEYS, "") || (await fetchCurrentIpAddress()),
   });
+
+  if (!canWriteRemoteAuditLog()) {
+    return prependLocalItem(LOCAL_AUDIT_LOGS_KEY, {
+      ...payload,
+      id: `local-audit-${Date.now()}`,
+      role: pick(log, ["role"], getCurrentSessionRole()),
+    });
+  }
 
   try {
     return await createAuditLog(payload);
