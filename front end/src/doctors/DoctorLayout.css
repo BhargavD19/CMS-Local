@@ -164,6 +164,8 @@
     min-width: min(280px, 86vw);
     transform: translateX(-100%);
     overflow: hidden;
+    box-shadow: none !important;
+    border-right-color: transparent !important;
   }
 
   .dr-sidebar-overlay {

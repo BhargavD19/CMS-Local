@@ -70,7 +70,6 @@ function DoctorTopbar({ title, sidebarOpen, onMenuToggle, search = "", onSearch 
           }}
           onFocus={() => setShowResults(true)}
         />
-        <kbd className="dr-search-kbd">Ctrl + K</kbd>
         {showResults ? (
           <div className="dr-search-results">
             {results.length ? results.slice(0, 7).map((item) => (
