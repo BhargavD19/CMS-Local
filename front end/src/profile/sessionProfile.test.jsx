@@ -60,4 +60,19 @@ describe('logoutAndClearSessions', () => {
     // cleanup
     global.fetch.mockRestore?.();
   });
+
+  it('skips client AuditLogs POST for non-Admin staff roles while calling Auth/logout', async () => {
+    localStorage.setItem('receptionistEmail', 'reception@example.com');
+    localStorage.setItem('receptionistName', 'Reception User');
+    localStorage.setItem('receptionistRole', 'Receptionist');
+    localStorage.setItem('receptionistToken', 'reception-token');
+
+    await logoutAndClearSessions('receptionist');
+
+    expect(recordAuditLog).not.toHaveBeenCalled();
+    expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('/api/Auth/logout'), { method: 'POST' });
+    expect(localStorage.getItem('receptionistToken')).toBeNull();
+
+    global.fetch.mockRestore?.();
+  });
 });

@@ -1728,7 +1728,7 @@ function ReceptionBilling() {
   const [gatewayStatus, setGatewayStatus] = useState(null);
   useEffect(() => {
     let active = true;
-    loadInvoicePaymentSettings().then(settings => { if (active) setInvoicePaymentInstructions(settings.active); }).catch(() => {});
+    loadInvoicePaymentSettings({ activeOnly: true }).then(settings => { if (active) setInvoicePaymentInstructions(settings.active); }).catch(() => {});
     fetchHospitalPaymentGatewayStatus()
       .then((response) => {
         if (!active) return;

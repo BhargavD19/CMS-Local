@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import * as subscriptions from './utils/subscriptionFlow';
 import * as payments from './utils/paymentApi';
+import { recordAuditLog } from './pages/SUPERADMIN/superAdminApi';
 import SubscriptionCheckoutPage from './Landing/SubscriptionCheckoutPage';
 import AdminRegistration from './components/payments/AdminRegistration';
 ﻿import assert from 'assert';
@@ -314,5 +315,66 @@ describe('Registered Admin subscription screens', () => {
     fireEvent.click(await screen.findByRole('link', { name: 'Sign in and choose your plan' }));
     expect(screen.getByText('Return after login: /subscribe/1')).toBeInTheDocument();
     expect(JSON.parse(sessionStorage.getItem('cmsAdminRegistration'))).toEqual({ name: 'Clinic Owner', email: 'owner@example.com', mobileNumber: '9876543210' });
+  });
+});
+
+describe('Billing payment instructions and audit log role guards', () => {
+  const originalFetch = global.fetch;
+  const makeJwt = (claims) =>
+    'header.' + Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, ...claims })).toString('base64url') + '.signature';
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  test('loadInvoicePaymentSettings uses Billing/payment-instructions for activeOnly or non-Admin billing tokens and InvoiceSettings for Admin', async () => {
+    const fetchMock = jest.fn(async (url) => {
+      if (String(url).includes('/api/Billing/payment-instructions')) {
+        return new Response(JSON.stringify({ exists: true, paymentInstructions: { upiId: 'clinic@upi' } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        id: 1,
+        invoiceTemplate: JSON.stringify({ paymentInstructions: { upiId: 'admin@upi' }, paymentInstructionsDraft: { upiId: 'draft@upi' } }),
+      }), { status: 200 });
+    });
+    global.fetch = fetchMock;
+
+    localStorage.setItem('token', makeJwt({ role: 'Receptionist', HospitalId: '1', BranchId: '1' }));
+    const billingSettings = await payments.loadInvoicePaymentSettings({ activeOnly: true });
+    expect(fetchMock.mock.calls[0][0]).toContain('/api/Billing/payment-instructions');
+    expect(billingSettings.active).toEqual({ upiId: 'clinic@upi' });
+
+    const autoNonAdminSettings = await payments.loadInvoicePaymentSettings();
+    expect(fetchMock.mock.calls[1][0]).toContain('/api/Billing/payment-instructions');
+    expect(autoNonAdminSettings.active).toEqual({ upiId: 'clinic@upi' });
+
+    localStorage.setItem('adminToken', makeJwt({ role: 'Admin', HospitalId: '1' }));
+    const adminSettings = await payments.loadInvoicePaymentSettings();
+    expect(fetchMock.mock.calls[2][0]).toContain('/api/InvoiceSettings');
+    expect(adminSettings.draft).toEqual({ upiId: 'draft@upi' });
+  });
+
+  test('recordAuditLog skips POST /api/AuditLogs for non-Admin or un-onboarded sessions and posts for clinic Admins', async () => {
+    const fetchMock = jest.fn(async () => new Response(JSON.stringify({ id: 10 }), { status: 200 }));
+    global.fetch = fetchMock;
+
+    localStorage.setItem('token', makeJwt({ role: 'Receptionist', HospitalId: '1', BranchId: '1' }));
+    await recordAuditLog({ action: 'Receptionist logged in', ipAddress: '127.0.0.1' });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    localStorage.setItem('adminToken', makeJwt({ role: 'Admin' }));
+    await recordAuditLog({ action: 'Onboarding Admin', ipAddress: '127.0.0.1' });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    localStorage.setItem('adminToken', makeJwt({ role: 'Admin', HospitalId: '1' }));
+    await recordAuditLog({ action: 'Admin action', ipAddress: '127.0.0.1' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toContain('/api/AuditLogs');
   });
 });

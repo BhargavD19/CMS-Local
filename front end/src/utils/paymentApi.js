@@ -1,4 +1,4 @@
-import { apiUrl, getApiSessionToken, PAYMENT_API_CONTRACTS } from '../config/api';
+import { apiUrl, getApiSessionToken, PAYMENT_API_CONTRACTS, readJwtClaims, readJwtRole } from '../config/api';
 
 export const unwrapPaymentData = value => {
   let result = value;
@@ -370,11 +370,41 @@ export const readInvoicePaymentTemplate = value => {
   try { const parsed = JSON.parse(value || '{}'); return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { selected: value }; }
   catch { return { selected: value || 'billing' }; }
 };
-export const loadInvoicePaymentSettings = async () => {
+const isNonAdminBillingContext = () => {
+  if (typeof window === 'undefined') return false;
+  const pathname = String(window.location?.pathname || '').toLowerCase();
+  if (/^\/(reception|pharmacy|doctor|nurse|lab|patient)(?:\/|$)/.test(pathname)) return true;
+  const claims = readJwtClaims(getApiSessionToken());
+  const role = readJwtRole(claims);
+  return Boolean(role && role !== 'admin');
+};
+
+export const loadInvoicePaymentSettings = async ({ activeOnly = false } = {}) => {
+  const useBillingEndpoint = Boolean(activeOnly) || isNonAdminBillingContext();
   try {
-    const document = invoicePaymentDocument(await paymentApi('GET InvoiceSettings'));
+    const document = invoicePaymentDocument(
+      await paymentApi(useBillingEndpoint ? 'GET Billing/payment-instructions' : 'GET InvoiceSettings')
+    );
     const template = readInvoicePaymentTemplate(document.invoiceTemplate ?? document.InvoiceTemplate);
-    return { document, template, active: template.paymentInstructions ?? null, draft: template.paymentInstructionsDraft ?? template.paymentInstructions ?? null, exists: Boolean(document.id ?? document.Id ?? document.invoiceSettingsId ?? document.InvoiceSettingsId ?? document.invoiceTemplate ?? document.InvoiceTemplate) };
+    const active = document.paymentInstructions ?? document.PaymentInstructions ?? template.paymentInstructions ?? null;
+    const draft = useBillingEndpoint
+      ? active
+      : (template.paymentInstructionsDraft ?? template.paymentInstructions ?? null);
+    return {
+      document,
+      template,
+      active,
+      draft,
+      exists: Boolean(
+        document.exists ??
+        document.id ??
+        document.Id ??
+        document.invoiceSettingsId ??
+        document.InvoiceSettingsId ??
+        document.invoiceTemplate ??
+        document.InvoiceTemplate
+      ),
+    };
   } catch (error) { if (error.status === 404) return { document: {}, template: {}, active: null, draft: null, exists: false }; throw error; }
 };
 export const saveInvoicePaymentSettings = async (instructions, activate) => {

@@ -438,8 +438,8 @@ export function InvoicePaymentCheckout({ invoice, onClose, onUpdated, canPay = t
         })
         .catch(() => {});
     }
-    loadInvoicePaymentSettings()
-      .then(settings => { if (active) setInstructions(settings.active); })
+    loadInvoicePaymentSettings({ activeOnly: true })
+      .then(settings => { if (active && settings?.active) setInstructions(settings.active); })
       .catch(failure => {
         if (!active) return;
         if (failure?.status === 401 || failure?.status === 403 || failure?.status === 404) return;

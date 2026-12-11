@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace AuthDemo.Controllers;
 
@@ -868,6 +870,52 @@ public class BillingController : ControllerBase
                     lineTotal = g.Sum(x => x.lineTotal)
                 }).ToList(),
             medicines = lines
+        });
+    }
+
+    // =====================================================
+    // GET ACTIVE INVOICE PAYMENT INSTRUCTIONS
+    // GET /api/Billing/payment-instructions
+    // =====================================================
+
+    [HttpGet("payment-instructions")]
+    public async Task<IActionResult> GetPaymentInstructions()
+    {
+        var scopeError = ValidateScope();
+        if (scopeError != null) return scopeError;
+
+        var setting = await _context.InvoiceSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.HospitalId == HospitalId);
+
+        JsonNode? paymentInstructions = null;
+        if (!string.IsNullOrWhiteSpace(setting?.InvoiceTemplate))
+        {
+            try
+            {
+                var templateNode = JsonNode.Parse(setting.InvoiceTemplate);
+                if (templateNode is JsonObject templateObj &&
+                    templateObj.TryGetPropertyValue("paymentInstructions", out var activeNode) &&
+                    activeNode is JsonObject activeObj)
+                {
+                    var sanitized = activeObj.DeepClone().AsObject();
+                    // Keep bank proof documents restricted to Admin settings.
+                    sanitized.Remove("bankProof");
+                    paymentInstructions = sanitized;
+                }
+            }
+            catch (JsonException)
+            {
+                // Older settings store a template preset name (e.g. "Professional") rather than JSON.
+            }
+        }
+
+        return Ok(new
+        {
+            exists = setting != null,
+            hospitalId = HospitalId,
+            footerNote = setting?.FooterNote ?? string.Empty,
+            paymentInstructions
         });
     }
 

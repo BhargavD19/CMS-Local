@@ -1,4 +1,4 @@
-const DEFAULT_API_BASE_URL = "https://gumdrop-familiar-radiator.ngrok-free.dev";
+const DEFAULT_API_BASE_URL = "https://instructors-constitutes-date-save.trycloudflare.com ";
 const DEFAULT_API_ASSET_BASE_URL = DEFAULT_API_BASE_URL;
 export const CMS_GLOBAL_SETTINGS_KEY = "cms_global_settings";
 
@@ -387,6 +387,25 @@ export const getApiSessionToken = (context = globalThis.window) => {
   }
   return "";
 };
+
+export const readJwtClaims = (token) => {
+  const parts = String(token || "").split(".");
+  if (parts.length !== 3 || typeof atob !== "function") return null;
+  try {
+    const normalized = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const claims = JSON.parse(atob(normalized + "=".repeat((4 - (normalized.length % 4)) % 4)));
+    return claims && typeof claims === "object" ? claims : null;
+  } catch {
+    return null;
+  }
+};
+
+export const readJwtRole = (claims) =>
+  String(
+    claims?.role ||
+    claims?.["http://schemas.microsoft.com/ws/2008/06/identity/claims/role"] ||
+    ""
+  ).trim().toLowerCase().replace(/[^a-z0-9]/g, "");
 
 // Only the configured CMS API receives automatic session headers.
 export const createApiFetch = (fetchImpl, context = globalThis.window) => {
@@ -1374,6 +1393,12 @@ export const PAYMENT_API_CONTRACTS = {
       "accentColor"
     ],
     "required": []
+  },
+  "GET Billing/payment-instructions": {
+    "method": "GET",
+    "path": "Billing/payment-instructions",
+    "auth": "hospital",
+    "query": []
   },
   "GET Billing/{id}": {
     "method": "GET",
